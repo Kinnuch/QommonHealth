@@ -1,0 +1,50 @@
+name: Package iPhone app
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  device-package:
+    runs-on: macos-15
+    timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Archive the Release build for iPhone
+        run: |
+          set -euo pipefail
+          xcodebuild archive -project QommonHealth.xcodeproj -scheme QommonHealth \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/QommonHealth.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+
+      - name: Verify the device build and package it for personal signing
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/QommonHealth.xcarchive/Products/Applications/QommonHealth.app"
+          plist="$app/Info.plist"
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")
+          version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")
+          test "$(/usr/libexec/PlistBuddy -c 'Print :DTPlatformName' "$plist")" = iphoneos
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = io.github.kinnuch.QommonHealth
+          xcrun lipo -verify_arch arm64 "$app/$executable"
+          xcrun vtool -show-build "$app/$executable"
+
+          stage="$RUNNER_TEMP/device-package"
+          output="$RUNNER_TEMP/release-assets"
+          mkdir -p "$stage/Payload" "$output"
+          ditto "$app" "$stage/Payload/QommonHealth.app"
+          package="QommonHealth-$version-iPhone-self-sign.ipa"
+          (cd "$stage" && /usr/bin/zip -qry "$output/$package" Payload)
+          (cd "$output" && unzip -tq "$package" && shasum -a 256 "$package" > "$package.sha256")
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QommonHealth-iPhone
+          path: ${{ runner.temp }}/release-assets/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
