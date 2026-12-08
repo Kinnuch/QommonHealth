@@ -10,9 +10,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer
           xcodebuild -version
-          xcodebuild -project QommonHealth.xcodeproj -scheme QommonHealth -showdestinations > "$RUNNER_TEMP/destinations"
-          device=$(python3 -c 'import pathlib, re, sys; rows = pathlib.Path(sys.argv[1]).read_text(); print(next(re.search(r"id:\s*([0-9A-Fa-f-]{36})", row)[1] for row in rows.splitlines() if "platform:iOS Simulator" in row and "name:iPhone" in row and re.search(r"id:\s*[0-9A-Fa-f-]{36}", row)))' "$RUNNER_TEMP/destinations")
+          xcrun simctl list runtimes
+          device=$(xcrun simctl create QommonHealth-Test com.apple.CoreSimulator.SimDeviceType.iPhone-16 com.apple.CoreSimulator.SimRuntime.iOS-18-5)
+          xcrun simctl boot "$device"
           xcodebuild -project QommonHealth.xcodeproj -scheme QommonHealth \
             -destination "platform=iOS Simulator,id=$device" \
             -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/QommonHealth.xcresult" test
