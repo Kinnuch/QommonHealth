@@ -23,8 +23,8 @@ final class ArchiveFlowTests: XCTestCase {
         keepScreenshot("02-最近档案", of: app)
         app.buttons["按科室筛选"].tap()
         app.buttons["心血管内科"].tap()
-        let heart = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Heart check")).first
-        let annual = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Annual visit")).first
+        let heart = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Heart check")).firstMatch
+        let annual = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Annual visit")).firstMatch
         XCTAssertTrue(heart.waitForExistence(timeout: 5))
         XCTAssertFalse(annual.exists)
         heart.tap()
@@ -43,7 +43,7 @@ final class ArchiveFlowTests: XCTestCase {
         add.tap()
         let save = app.buttons["保存"]
         XCTAssertFalse(save.isEnabled)
-        let titleField = app.descendants(matching: .any).matching(identifier: "recordTitleInput").first
+        let titleField = app.descendants(matching: .any).matching(identifier: "recordTitleInput").firstMatch
         titleField.tap()
         titleField.typeText(title)
         XCTAssertFalse(save.isEnabled)
