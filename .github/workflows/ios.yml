@@ -1,0 +1,32 @@
+name: iOS
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test on iPhone
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcodebuild -project QommonHealth.xcodeproj -scheme QommonHealth -showdestinations > "$RUNNER_TEMP/destinations"
+          device=$(python3 -c 'import pathlib, re, sys; rows = pathlib.Path(sys.argv[1]).read_text(); print(next(re.search(r"id:\s*([0-9A-Fa-f-]{36})", row)[1] for row in rows.splitlines() if "platform:iOS Simulator" in row and "name:iPhone" in row and re.search(r"id:\s*[0-9A-Fa-f-]{36}", row)))' "$RUNNER_TEMP/destinations")
+          xcodebuild -project QommonHealth.xcodeproj -scheme QommonHealth \
+            -destination "platform=iOS Simulator,id=$device" \
+            -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/QommonHealth.xcresult" test
+      - name: Export simulator screenshots
+        if: always()
+        shell: bash
+        run: |
+          if [ -d "$RUNNER_TEMP/QommonHealth.xcresult" ]; then
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/QommonHealth.xcresult" --output-path "$RUNNER_TEMP/screens"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: simulator-screens
+          path: ${{ runner.temp }}/screens
+          if-no-files-found: ignore
+          retention-days: 7

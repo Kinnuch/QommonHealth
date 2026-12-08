@@ -1,0 +1,238 @@
+import Combine
+import Foundation
+
+enum ProfileSex: String, CaseIterable, Identifiable, Codable, Sendable {
+    case unspecified, female, male, other
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .unspecified: "未填写"
+        case .female: "女"
+        case .male: "男"
+        case .other: "其他"
+        }
+    }
+}
+
+struct ArchiveProfile: Codable, Hashable, Sendable {
+    var name: String
+    var birthDate: Date
+    var sex: ProfileSex
+}
+
+enum Department: String, CaseIterable, Identifiable, Codable, Sendable {
+    case generalMedicine, cardiology, endocrinology, respiratory, gastroenterology
+    case neurology, orthopedics, surgery, obstetricsGynecology, pediatrics
+    case dermatology, ophthalmology, ent, dentistry, urology
+    case psychiatry, rehabilitation, physicalExam, other
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .generalMedicine: "全科医学科"
+        case .cardiology: "心血管内科"
+        case .endocrinology: "内分泌科"
+        case .respiratory: "呼吸内科"
+        case .gastroenterology: "消化内科"
+        case .neurology: "神经内科"
+        case .orthopedics: "骨科"
+        case .surgery: "普通外科"
+        case .obstetricsGynecology: "妇产科"
+        case .pediatrics: "儿科"
+        case .dermatology: "皮肤科"
+        case .ophthalmology: "眼科"
+        case .ent: "耳鼻喉科"
+        case .dentistry: "口腔科"
+        case .urology: "泌尿外科"
+        case .psychiatry: "精神科"
+        case .rehabilitation: "康复医学科"
+        case .physicalExam: "体检科"
+        case .other: "其他科室"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .generalMedicine: "stethoscope"
+        case .cardiology: "heart"
+        case .endocrinology, .urology: "drop"
+        case .respiratory: "lungs"
+        case .gastroenterology, .dentistry: "cross.case"
+        case .neurology: "brain"
+        case .orthopedics, .rehabilitation: "figure.walk"
+        case .surgery: "bandage"
+        case .obstetricsGynecology: "figure.2.and.child.holdinghands"
+        case .pediatrics: "teddybear"
+        case .dermatology: "hand.raised"
+        case .ophthalmology: "eye"
+        case .ent: "ear"
+        case .psychiatry: "brain.head.profile"
+        case .physicalExam: "list.clipboard"
+        case .other: "cross"
+        }
+    }
+}
+
+struct ArchiveAttachment: Identifiable, Codable, Hashable, Sendable {
+    var id = UUID()
+    var originalName: String
+    var storedName: String
+    var text: String
+    var pageCount = 1
+}
+
+struct HealthRecord: Identifiable, Codable, Hashable, Sendable {
+    var id = UUID()
+    var title: String
+    var date: Date
+    var department: Department
+    var notes = ""
+    var attachments: [ArchiveAttachment] = []
+}
+
+enum ArchivePaths {
+    static func archiveDirectory(in directory: URL? = nil) throws -> URL {
+        if let directory { return try makeDirectory(directory) }
+        let support = try FileManager.default.url(
+            for: .applicationSupportDirectory, in: .userDomainMask,
+            appropriateFor: nil, create: true
+        )
+        return try makeDirectory(support.appendingPathComponent("QommonHealth", isDirectory: true))
+    }
+
+    static func attachmentsDirectory(in directory: URL? = nil) throws -> URL {
+        let archive = try archiveDirectory(in: directory)
+        return try makeDirectory(archive.appendingPathComponent("Originals", isDirectory: true))
+    }
+
+    static func fileURL(for storedName: String, in directory: URL? = nil) throws -> URL {
+        guard !storedName.isEmpty, storedName != ".", storedName != "..",
+              !storedName.contains("/"), !storedName.contains("\\"),
+              storedName.rangeOfCharacter(from: .controlCharacters) == nil else {
+            throw ArchiveError.invalidAttachment
+        }
+        return try attachmentsDirectory(in: directory).appendingPathComponent(storedName, isDirectory: false)
+    }
+
+    private static func makeDirectory(_ url: URL) throws -> URL {
+        try FileManager.default.createDirectory(
+            at: url, withIntermediateDirectories: true,
+            attributes: [.protectionKey: FileProtectionType.complete]
+        )
+        return url
+    }
+}
+
+private enum ArchiveError: LocalizedError {
+    case missingName, missingTitle, invalidBirthday, missingProfile
+    case invalidAttachment, unsupportedFormat, unreadableArchive
+
+    var errorDescription: String? {
+        switch self {
+        case .missingName: "请输入档案人的姓名。"
+        case .missingTitle: "请输入档案名称。"
+        case .invalidBirthday: "出生日期应为今天或更早。"
+        case .missingProfile: "请先填写档案人信息。"
+        case .invalidAttachment: "附件位置无效，请重新导入。"
+        case .unsupportedFormat: "本机档案由更新版本的应用创建，请更新应用后重试。"
+        case .unreadableArchive: "本机档案暂时无法读取，请解锁设备后重试。"
+        }
+    }
+}
+
+private struct ArchiveSnapshot: Codable {
+    var version = 1
+    var profile: ArchiveProfile?
+    var records: [HealthRecord] = []
+}
+
+@MainActor
+final class ArchiveStore: ObservableObject {
+    @Published private(set) var profile: ArchiveProfile?
+    @Published private(set) var records: [HealthRecord] = []
+    @Published private(set) var loadError: String?
+
+    private let directory: URL?
+
+    init(directory: URL? = nil) {
+        self.directory = directory
+        reload()
+    }
+
+    func reload() {
+        do {
+            let url = try snapshotURL()
+            let snapshot: ArchiveSnapshot
+            do {
+                let data = try Data(contentsOf: url)
+                snapshot = try JSONDecoder().decode(ArchiveSnapshot.self, from: data)
+            } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+                snapshot = ArchiveSnapshot()
+            }
+            guard snapshot.version == 1 else { throw ArchiveError.unsupportedFormat }
+            profile = snapshot.profile
+            records = Self.ordered(snapshot.records)
+            loadError = nil
+        } catch {
+            loadError = (error as? ArchiveError)?.localizedDescription ?? ArchiveError.unreadableArchive.localizedDescription
+        }
+    }
+
+    func saveProfile(_ value: ArchiveProfile) throws {
+        var value = value
+        value.name = value.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.name.isEmpty else { throw ArchiveError.missingName }
+        guard Calendar.current.startOfDay(for: value.birthDate) <= Date() else {
+            throw ArchiveError.invalidBirthday
+        }
+        try commit(ArchiveSnapshot(profile: value, records: records))
+    }
+
+    func saveRecord(_ value: HealthRecord) throws {
+        guard profile != nil else { throw ArchiveError.missingProfile }
+        var value = value
+        value.title = value.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.title.isEmpty else { throw ArchiveError.missingTitle }
+        let old = records.first { $0.id == value.id }
+        var updated = records.filter { $0.id != value.id }
+        updated.insert(value, at: 0)
+        try commit(ArchiveSnapshot(profile: profile, records: Self.ordered(updated)))
+        removeUnusedOriginals(from: old?.attachments ?? [])
+    }
+
+    func deleteRecord(id: UUID) throws {
+        guard let old = records.first(where: { $0.id == id }) else { return }
+        try commit(ArchiveSnapshot(profile: profile, records: records.filter { $0.id != id }))
+        removeUnusedOriginals(from: old.attachments)
+    }
+
+    private static func ordered(_ records: [HealthRecord]) -> [HealthRecord] {
+        records.sorted { $0.date > $1.date }
+    }
+
+    private func snapshotURL() throws -> URL {
+        try ArchivePaths.archiveDirectory(in: directory).appendingPathComponent("archive.json")
+    }
+
+    private func commit(_ snapshot: ArchiveSnapshot) throws {
+        // Keep the existing file intact if a previous load failed.
+        guard loadError == nil else { throw ArchiveError.unreadableArchive }
+        let url = try snapshotURL()
+        let data = try JSONEncoder().encode(snapshot)
+        try data.write(to: url, options: [.atomic, .completeFileProtection])
+        profile = snapshot.profile
+        records = snapshot.records
+    }
+
+    private func removeUnusedOriginals(from previous: [ArchiveAttachment]) {
+        guard !previous.isEmpty else { return }
+        let retained = Set(records.flatMap { $0.attachments.map(\.storedName) })
+        for attachment in previous where !retained.contains(attachment.storedName) {
+            if let url = try? ArchivePaths.fileURL(for: attachment.storedName, in: directory) {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+    }
+}

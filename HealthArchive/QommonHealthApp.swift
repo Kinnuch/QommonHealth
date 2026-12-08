@@ -1,0 +1,41 @@
+import SwiftUI
+
+@main
+struct QommonHealthApp: App {
+    @StateObject private var store: ArchiveStore
+
+    init() {
+        #if DEBUG
+        if let value = ProcessInfo.processInfo.environment["QOMMONHEALTH_TEST_ARCHIVE"],
+           let testID = UUID(uuidString: value) {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(testID.uuidString, isDirectory: true)
+            _store = StateObject(wrappedValue: ArchiveStore(directory: folder))
+            return
+        }
+        #endif
+        _store = StateObject(wrappedValue: ArchiveStore())
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            Group {
+                if let issue = store.loadError {
+                    ContentUnavailableView {
+                        Label("暂时无法读取档案", systemImage: "folder.badge.questionmark")
+                    } description: {
+                        Text(issue)
+                    } actions: {
+                        Button("重新读取") { store.reload() }
+                    }
+                } else if let profile = store.profile {
+                    ArchiveHomeView(profile: profile)
+                } else {
+                    ProfileView(profile: nil)
+                }
+            }
+            .environmentObject(store)
+            .environment(\.locale, Locale(identifier: "zh_Hans_CN"))
+            .tint(ArchiveTheme.accent)
+        }
+    }
+}
