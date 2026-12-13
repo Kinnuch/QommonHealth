@@ -553,8 +553,8 @@ struct RecordDetailView: View {
             ToolbarItem(placement: .cancellationAction) {
                 Button("关闭") { dismiss() }
             }
-            if record != nil {
-                ToolbarItem(placement: .primaryAction) {
+            ToolbarItem(placement: .primaryAction) {
+                if record != nil {
                     Button("编辑") { isEditing = true }
                 }
             }

@@ -28,6 +28,15 @@ for arch in arm64 x86_64; do
     echo "$details"
     grep -Eq 'platform[[:space:]]+MACCATALYST' <<< "$details"
     grep -Eq 'minos[[:space:]]+15\.0(\.0)?$' <<< "$details"
+    # CoreTransferable was introduced after Monterey. It may only be weak-linked.
+    if xcrun otool -arch "$arch" -l "$binary" | awk '
+        $1 == "cmd" { command = $2 }
+        $1 == "name" && /CoreTransferable.framework/ && command == "LC_LOAD_DYLIB" { strong = 1 }
+        END { exit !strong }
+    '; then
+        echo "CoreTransferable must be optional on Monterey" >&2
+        exit 1
+    fi
     echo "Confirmed Monterey deployment target for $arch"
 done
 ls "$app/Contents/Resources"
