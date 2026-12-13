@@ -62,7 +62,10 @@
 				SDKROOT = "iphoneos";
 				SWIFT_VERSION = "5.0";
 				TARGETED_DEVICE_FAMILY = "1";
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTS_MACCATALYST = YES;
+				"TARGETED_DEVICE_FAMILY[sdk=macosx*]" = "2";
+				"MACOSX_DEPLOYMENT_TARGET[sdk=macosx*]" = "14.0";
 				ENABLE_TESTABILITY = "YES";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				ONLY_ACTIVE_ARCH = "YES";
@@ -76,7 +79,10 @@
 				SDKROOT = "iphoneos";
 				SWIFT_VERSION = "5.0";
 				TARGETED_DEVICE_FAMILY = "1";
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTS_MACCATALYST = YES;
+				"TARGETED_DEVICE_FAMILY[sdk=macosx*]" = "2";
+				"MACOSX_DEPLOYMENT_TARGET[sdk=macosx*]" = "14.0";
 				SWIFT_COMPILATION_MODE = "wholemodule";
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
@@ -87,6 +93,8 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				GENERATE_INFOPLIST_FILE = "YES";
 				INFOPLIST_KEY_CFBundleDisplayName = "QommonHealth";
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "HealthArchive/QommonHealth-Mac.entitlements";
+				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "$(inherited) @executable_path/../Frameworks";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.medical";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = "YES";
 				INFOPLIST_KEY_UILaunchScreen_Generation = "YES";
@@ -102,6 +110,8 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				GENERATE_INFOPLIST_FILE = "YES";
 				INFOPLIST_KEY_CFBundleDisplayName = "QommonHealth";
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "HealthArchive/QommonHealth-Mac.entitlements";
+				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "$(inherited) @executable_path/../Frameworks";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.medical";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = "YES";
 				INFOPLIST_KEY_UILaunchScreen_Generation = "YES";
@@ -119,6 +129,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = "io.github.kinnuch.QommonHealthTests";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/QommonHealth.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/QommonHealth";
 				BUNDLE_LOADER = "$(TEST_HOST)";
+				"TEST_HOST[sdk=macosx*]" = "$(BUILT_PRODUCTS_DIR)/QommonHealth.app/Contents/MacOS/QommonHealth";
 				CODE_SIGN_STYLE = "Automatic";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @loader_path/Frameworks";
 			}; name = Debug; };
@@ -128,6 +139,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = "io.github.kinnuch.QommonHealthTests";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/QommonHealth.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/QommonHealth";
 				BUNDLE_LOADER = "$(TEST_HOST)";
+				"TEST_HOST[sdk=macosx*]" = "$(BUILT_PRODUCTS_DIR)/QommonHealth.app/Contents/MacOS/QommonHealth";
 				CODE_SIGN_STYLE = "Automatic";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @loader_path/Frameworks";
 			}; name = Release; };

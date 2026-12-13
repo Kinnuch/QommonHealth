@@ -298,7 +298,7 @@ private final class RecordPhotoFile: Transferable {
             let input = received.file
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
-                                                    attributes: [.protectionKey: FileProtectionType.complete])
+                                                    attributes: ArchivePaths.directoryAttributes)
             do {
                 var name = input.lastPathComponent
                 if UTType(filenameExtension: input.pathExtension)?.conforms(to: .image) != true {

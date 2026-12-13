@@ -47,7 +47,7 @@ enum DocumentService {
         let destination = try ArchivePaths.fileURL(for: storedName)
         do {
             try coordinatedCopy(from: source, to: destination)
-            try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete],
+            try FileManager.default.setAttributes(ArchivePaths.fileAttributes,
                                                   ofItemAtPath: destination.path)
             try Task.checkCancellation()
             let pages: [String]

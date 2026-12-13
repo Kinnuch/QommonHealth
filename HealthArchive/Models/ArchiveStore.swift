@@ -116,10 +116,20 @@ enum ArchivePaths {
         return try attachmentsDirectory(in: directory).appendingPathComponent(storedName, isDirectory: false)
     }
 
+    #if targetEnvironment(macCatalyst)
+    static let directoryAttributes: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
+    static let fileAttributes: [FileAttributeKey: Any] = [.posixPermissions: 0o600]
+    static let writeOptions: Data.WritingOptions = [.atomic]
+    #else
+    static let directoryAttributes: [FileAttributeKey: Any] = [.protectionKey: FileProtectionType.complete]
+    static let fileAttributes = directoryAttributes
+    static let writeOptions: Data.WritingOptions = [.atomic, .completeFileProtection]
+    #endif
+
     private static func makeDirectory(_ url: URL) throws -> URL {
         try FileManager.default.createDirectory(
             at: url, withIntermediateDirectories: true,
-            attributes: [.protectionKey: FileProtectionType.complete]
+            attributes: directoryAttributes
         )
         return url
     }
@@ -221,7 +231,7 @@ final class ArchiveStore: ObservableObject {
         guard loadError == nil else { throw ArchiveError.unreadableArchive }
         let url = try snapshotURL()
         let data = try JSONEncoder().encode(snapshot)
-        try data.write(to: url, options: [.atomic, .completeFileProtection])
+        try data.write(to: url, options: ArchivePaths.writeOptions)
         profile = snapshot.profile
         records = snapshot.records
     }

@@ -33,6 +33,11 @@ struct QommonHealthApp: App {
                     ProfileView(profile: nil)
                 }
             }
+            #if targetEnvironment(macCatalyst)
+            .frame(maxWidth: store.profile == nil ? 570 : 820)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(ArchiveTheme.paper)
+            #endif
             .environmentObject(store)
             .environment(\.locale, Locale(identifier: "zh_Hans_CN"))
             .tint(ArchiveTheme.accent)

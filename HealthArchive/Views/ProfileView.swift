@@ -163,7 +163,11 @@ private struct BirthdayPicker: View {
     var body: some View {
         NavigationStack {
             DatePicker("出生日期", selection: $selection, in: ...Date.now, displayedComponents: .date)
+                #if targetEnvironment(macCatalyst)
+                .datePickerStyle(.automatic)
+                #else
                 .datePickerStyle(.wheel)
+                #endif
                 .labelsHidden()
                 .navigationTitle("出生日期")
                 .navigationBarTitleDisplayMode(.inline)
