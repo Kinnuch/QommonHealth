@@ -21,25 +21,20 @@ minimum=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$plist")
 echo "QommonHealth $version requires macOS $minimum"
 binary="$app/Contents/MacOS/QommonHealth"
 xcrun lipo "$binary" -verify_arch arm64 x86_64
-# Monterey uses Mac Catalyst 15. Check launch metadata and both Mach-O slices.
 test "$minimum" = 12.0
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = io.github.kinnuch.QommonHealth
+test -f "$app/Contents/Resources/AppIcon.icns"
+test -x "$app/Contents/Frameworks/Sparkle.framework/Sparkle"
 for arch in arm64 x86_64; do
-    details=$(xcrun vtool -arch "$arch" -show-build "$binary")
-    echo "$details"
-    grep -Eq 'platform[[:space:]]+MACCATALYST' <<< "$details"
-    grep -Eq 'minos[[:space:]]+15\.0(\.0)?$' <<< "$details"
-    # CoreTransferable was introduced after Monterey. It may only be weak-linked.
-    if xcrun otool -arch "$arch" -l "$binary" | awk '
-        $1 == "cmd" { command = $2 }
-        $1 == "name" && /CoreTransferable.framework/ && command == "LC_LOAD_DYLIB" { strong = 1 }
-        END { exit !strong }
-    '; then
-        echo "CoreTransferable must be optional on Monterey" >&2
-        exit 1
-    fi
+    for file in "$binary" "$app/Contents/Frameworks/Sparkle.framework/Sparkle"; do
+        details=$(xcrun vtool -arch "$arch" -show-build "$file")
+        echo "$details"
+        grep -Eq 'platform[[:space:]]+MACOS' <<< "$details"
+        minos=$(awk '$1 == "minos" {print $2}' <<< "$details")
+        python3 -c 'import sys; assert tuple(map(int,sys.argv[1].split(".")))[:2] <= (12, 2)' "$minos"
+    done
     echo "Confirmed Monterey deployment target for $arch"
 done
-ls "$app/Contents/Resources"
 codesign --verify --deep --strict --verbose=2 "$app"
 codesign -d --entitlements - --xml "$app" > "$work/entitlements.plist"
 plutil -p "$work/entitlements.plist"

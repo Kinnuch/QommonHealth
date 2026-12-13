@@ -82,4 +82,72 @@ final class ArchiveStoreTests: XCTestCase {
         XCTAssertNil(reopened.loadError)
         XCTAssertEqual(reopened.profile, profile)
     }
+
+    @MainActor
+    func testOpeningVersionOneArchiveAndSavingBreastSurgeryKeepsOriginal() async throws {
+        let location = directory
+        defer { try? FileManager.default.removeItem(at: location) }
+        let original = try ArchivePaths.fileURL(for: "report.txt", in: location)
+        let bytes = Data("旧报告原件".utf8)
+        try bytes.write(to: original)
+        // Fixed v1 fixture ensures future model changes do not silently change this input.
+        let old = """
+        {
+          "version": 1,
+          "profile": {"name":"林安","birthDate":-123456,"sex":"female"},
+          "records": [{
+            "id":"3B8F9927-0A13-47DB-82D1-1EB563493E0C",
+            "title":"既往检查","date":123456,"department":"surgery","notes":"随访",
+            "attachments":[{
+              "id":"3D46FD54-062A-49B7-95D0-8787EA3B80A6",
+              "originalName":"原件.txt","storedName":"report.txt","text":"已校正的文字","pageCount":1
+            }]
+          }]
+        }
+        """
+        let url = location.appendingPathComponent("archive.json")
+        try Data(old.utf8).write(to: url)
+        let store = ArchiveStore(directory: location)
+        XCTAssertNil(store.loadError)
+        XCTAssertEqual(store.profile?.name, "林安")
+        var record = try XCTUnwrap(store.records.first)
+        XCTAssertEqual(record.department, .surgery)
+        let attachment = try XCTUnwrap(record.attachments.first)
+        XCTAssertEqual(attachment.text, "已校正的文字")
+        XCTAssertEqual(try DocumentService.originalURL(for: attachment, in: location), original)
+        XCTAssertEqual(Department.allCases.filter { $0.title == "乳腺科" }, [.breastSurgery])
+        record.department = .breastSurgery
+        try store.saveRecord(record)
+
+        let reopened = ArchiveStore(directory: location)
+        XCTAssertEqual(reopened.records, [record])
+        XCTAssertEqual(try Data(contentsOf: original), bytes)
+        try FileManager.default.removeItem(at: original)
+        reopened.reload()
+        XCTAssertNil(reopened.loadError)
+        XCTAssertEqual(reopened.records.first?.attachments.first?.text, "已校正的文字")
+        XCTAssertThrowsError(try DocumentService.originalURL(for: attachment, in: location))
+        try reopened.deleteRecord(id: record.id)
+        XCTAssertTrue(ArchiveStore(directory: location).records.isEmpty)
+    }
+
+    @MainActor
+    func testInvalidAndDuplicateAttachmentsCannotCorruptSavedRecord() async throws {
+        let location = directory
+        defer { try? FileManager.default.removeItem(at: location) }
+        let store = ArchiveStore(directory: location)
+        try store.saveProfile(ArchiveProfile(name: "林安", birthDate: .distantPast, sex: .female))
+        let record = HealthRecord(title: "乳腺超声", date: Date(), department: .breastSurgery)
+        try store.saveRecord(record)
+        var edited = record
+        let attachment = ArchiveAttachment(originalName: "报告", storedName: "scan.txt", text: "记录")
+        edited.attachments = [attachment, attachment]
+        XCTAssertThrowsError(try store.saveRecord(edited))
+        XCTAssertEqual(ArchiveStore(directory: location).records, [record])
+        var outside = attachment
+        outside.storedName = "../archive.json"
+        XCTAssertThrowsError(try DocumentService.originalURL(for: outside, in: location))
+        XCTAssertThrowsError(try DocumentService.remove(outside, in: location))
+        XCTAssertEqual(ArchiveStore(directory: location).records, [record])
+    }
 }

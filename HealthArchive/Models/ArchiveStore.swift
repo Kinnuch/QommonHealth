@@ -23,7 +23,7 @@ struct ArchiveProfile: Codable, Hashable, Sendable {
 
 enum Department: String, CaseIterable, Identifiable, Codable, Sendable {
     case generalMedicine, cardiology, endocrinology, respiratory, gastroenterology
-    case neurology, orthopedics, surgery, obstetricsGynecology, pediatrics
+    case neurology, orthopedics, surgery, breastSurgery, obstetricsGynecology, pediatrics
     case dermatology, ophthalmology, ent, dentistry, urology
     case psychiatry, rehabilitation, physicalExam, other
 
@@ -39,6 +39,7 @@ enum Department: String, CaseIterable, Identifiable, Codable, Sendable {
         case .neurology: "神经内科"
         case .orthopedics: "骨科"
         case .surgery: "普通外科"
+        case .breastSurgery: "乳腺科"
         case .obstetricsGynecology: "妇产科"
         case .pediatrics: "儿科"
         case .dermatology: "皮肤科"
@@ -59,7 +60,7 @@ enum Department: String, CaseIterable, Identifiable, Codable, Sendable {
         case .cardiology: "heart"
         case .endocrinology, .urology: "drop"
         case .respiratory: "lungs"
-        case .gastroenterology, .dentistry: "cross.case"
+        case .gastroenterology, .breastSurgery, .dentistry: "cross.case"
         case .neurology: "brain"
         case .orthopedics, .rehabilitation: "figure.walk"
         case .surgery: "bandage"
@@ -116,7 +117,7 @@ enum ArchivePaths {
         return try attachmentsDirectory(in: directory).appendingPathComponent(storedName, isDirectory: false)
     }
 
-    #if targetEnvironment(macCatalyst)
+    #if os(macOS) || targetEnvironment(macCatalyst)
     static let directoryAttributes: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
     static let fileAttributes: [FileAttributeKey: Any] = [.posixPermissions: 0o600]
     static let writeOptions: Data.WritingOptions = [.atomic]
@@ -147,7 +148,7 @@ private enum ArchiveError: LocalizedError {
         case .missingProfile: "请先填写档案人信息。"
         case .invalidAttachment: "附件位置无效，请重新导入。"
         case .unsupportedFormat: "本机档案由更新版本的应用创建，请更新应用后重试。"
-        case .unreadableArchive: "本机档案暂时无法读取，请解锁设备后重试。"
+        case .unreadableArchive: "暂时无法读取本机档案，请检查文件是否完整，或稍后重新读取。"
         }
     }
 }
@@ -156,6 +157,16 @@ private struct ArchiveSnapshot: Codable {
     var version = 1
     var profile: ArchiveProfile?
     var records: [HealthRecord] = []
+
+    // SwiftUI uses these identifiers to resolve a row and its editable attachments.
+    func validate() throws {
+        guard version == 1 else { throw ArchiveError.unsupportedFormat }
+        guard records.isEmpty || profile != nil,
+              Set(records.map(\.id)).count == records.count else { throw ArchiveError.unreadableArchive }
+        for record in records where Set(record.attachments.map(\.id)).count != record.attachments.count {
+            throw ArchiveError.invalidAttachment
+        }
+    }
 }
 
 @MainActor
@@ -164,7 +175,7 @@ final class ArchiveStore: ObservableObject {
     @Published private(set) var records: [HealthRecord] = []
     @Published private(set) var loadError: String?
 
-    private let directory: URL?
+    let directory: URL?
 
     init(directory: URL? = nil) {
         self.directory = directory
@@ -181,7 +192,7 @@ final class ArchiveStore: ObservableObject {
             } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
                 snapshot = ArchiveSnapshot()
             }
-            guard snapshot.version == 1 else { throw ArchiveError.unsupportedFormat }
+            try snapshot.validate()
             profile = snapshot.profile
             records = Self.ordered(snapshot.records)
             loadError = nil
@@ -229,6 +240,7 @@ final class ArchiveStore: ObservableObject {
     private func commit(_ snapshot: ArchiveSnapshot) throws {
         // Keep the existing file intact if a previous load failed.
         guard loadError == nil else { throw ArchiveError.unreadableArchive }
+        try snapshot.validate()
         let url = try snapshotURL()
         let data = try JSONEncoder().encode(snapshot)
         try data.write(to: url, options: ArchivePaths.writeOptions)

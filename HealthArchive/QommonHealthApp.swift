@@ -29,9 +29,9 @@ struct QommonHealthApp: App {
                     .multilineTextAlignment(.center)
                     .padding()
                 } else if let profile = store.profile {
-                    ArchiveHomeView(profile: profile)
+                    ArchiveHomeView(profile: profile, store: store)
                 } else {
-                    ProfileView(profile: nil)
+                    ProfileView(profile: nil, store: store)
                 }
             }
             #if targetEnvironment(macCatalyst)
@@ -39,7 +39,6 @@ struct QommonHealthApp: App {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(ArchiveTheme.paper)
             #endif
-            .environmentObject(store)
             .environment(\.locale, Locale(identifier: "zh_Hans_CN"))
             .tint(ArchiveTheme.accent)
         }

@@ -33,7 +33,7 @@ private struct RecordRule: View {
 }
 
 struct RecordEditorView: View {
-    @EnvironmentObject private var store: ArchiveStore
+    @ObservedObject var store: ArchiveStore
     @Environment(\.dismiss) private var dismiss
     private let recordID: UUID
     private let isEditing: Bool
@@ -50,7 +50,8 @@ struct RecordEditorView: View {
     @State private var importStatus: String?
     @State private var errorMessage: String?
 
-    init(record: HealthRecord? = nil) {
+    init(store: ArchiveStore, record: HealthRecord? = nil) {
+        self.store = store
         recordID = record?.id ?? UUID()
         isEditing = record != nil
         _title = State(initialValue: record?.title ?? "")
@@ -473,7 +474,7 @@ private struct EditorAttachmentRow: View {
 
 struct RecordDetailView: View {
     let recordID: UUID
-    @EnvironmentObject private var store: ArchiveStore
+    @ObservedObject var store: ArchiveStore
     @Environment(\.dismiss) private var dismiss
     @State private var isEditing = false
     @State private var readingDocument: ArchiveAttachment?
@@ -525,8 +526,10 @@ struct RecordDetailView: View {
                                 }
                             }
                         }
+                        RecordSectionLabel(text: "报告预览")
+                        FormattedReportView(record: record, profile: store.profile)
                         Button {
-                            exportFile = .text(textSummary(for: record))
+                            exportFile = .text(ReportTemplate.current.render(record: record, profile: store.profile))
                             exportName = safeFilename(record.title) + ".txt"
                             exportType = .plainText
                             isExporting = true
@@ -561,7 +564,7 @@ struct RecordDetailView: View {
         }
         .sheet(isPresented: $isEditing) {
             if let record {
-                ArchiveNavigation { RecordEditorView(record: record) }
+                ArchiveNavigation { RecordEditorView(store: store, record: record) }
             }
         }
         .sheet(item: $readingDocument) { attachment in
@@ -628,16 +631,6 @@ struct RecordDetailView: View {
             }
             .accessibilityLabel("\(attachment.originalName)的原件操作")
         }
-    }
-
-    private func textSummary(for record: HealthRecord) -> String {
-        var sections = [record.title, "档案日期：\(record.date.recordDateLabel)\n就诊科室：\(record.department.title)"]
-        if !record.notes.isEmpty { sections.append("备注\n\(record.notes)") }
-        for (index, attachment) in record.attachments.enumerated() {
-            let text = attachment.text.isEmpty ? "尚无文字记录" : attachment.text
-            sections.append("文档 \(index + 1) · \(attachment.originalName)\n\(text)")
-        }
-        return sections.joined(separator: "\n\n")
     }
 
     private func safeFilename(_ name: String) -> String {

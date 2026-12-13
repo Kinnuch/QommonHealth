@@ -9,8 +9,8 @@ typealias ImportedDocument = ArchiveAttachment
 enum DocumentService {
     static let supportedTypes: [UTType] = [.pdf, .image, .plainText]
 
-    static func importDocument(from source: URL) async throws -> ImportedDocument {
-        let work = Task.detached(priority: .userInitiated) { try importFile(at: source) }
+    static func importDocument(from source: URL, in directory: URL? = nil) async throws -> ImportedDocument {
+        let work = Task.detached(priority: .userInitiated) { try importFile(at: source, in: directory) }
         return try await withTaskCancellationHandler {
             try await work.value
         } onCancel: {
@@ -18,20 +18,23 @@ enum DocumentService {
         }
     }
 
-    static func originalURL(for document: ImportedDocument) throws -> URL {
-        let url = try ArchivePaths.fileURL(for: document.storedName)
-        guard FileManager.default.fileExists(atPath: url.path) else { throw ImportError.missingOriginal }
+    static func originalURL(for document: ImportedDocument, in directory: URL? = nil) throws -> URL {
+        let url = try ArchivePaths.fileURL(for: document.storedName, in: directory)
+        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+              values.isRegularFile == true, values.isSymbolicLink != true else {
+            throw ImportError.missingOriginal
+        }
         return url
     }
 
-    static func remove(_ document: ImportedDocument) throws {
-        let source = try ArchivePaths.fileURL(for: document.storedName)
+    static func remove(_ document: ImportedDocument, in directory: URL? = nil) throws {
+        let source = try ArchivePaths.fileURL(for: document.storedName, in: directory)
         if FileManager.default.fileExists(atPath: source.path) {
             try FileManager.default.removeItem(at: source)
         }
     }
 
-    private static func importFile(at source: URL) throws -> ImportedDocument {
+    private static func importFile(at source: URL, in directory: URL?) throws -> ImportedDocument {
         try Task.checkCancellation()
         let scoped = source.startAccessingSecurityScopedResource()
         defer { if scoped { source.stopAccessingSecurityScopedResource() } }
@@ -44,7 +47,7 @@ enum DocumentService {
 
         let id = UUID()
         let storedName = "\(id.uuidString).\(type.preferredFilenameExtension ?? "data")"
-        let destination = try ArchivePaths.fileURL(for: storedName)
+        let destination = try ArchivePaths.fileURL(for: storedName, in: directory)
         do {
             try coordinatedCopy(from: source, to: destination)
             try FileManager.default.setAttributes(ArchivePaths.fileAttributes,
@@ -77,7 +80,8 @@ enum DocumentService {
         NSFileCoordinator().coordinate(readingItemAt: source, options: .withoutChanges,
                                       error: &coordinationError) { readableURL in
             copy = Result {
-                guard try readableURL.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
+                let values = try readableURL.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+                guard values.isRegularFile == true, values.isSymbolicLink != true
                 else { throw ImportError.unsupported }
                 try FileManager.default.copyItem(at: readableURL, to: destination)
             }

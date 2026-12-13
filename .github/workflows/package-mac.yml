@@ -12,25 +12,27 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
-      - name: Build the universal Mac Catalyst app
+      - name: Verify and prepare Sparkle
+        run: bash scripts/prepare-sparkle.sh HealthArchive/Mac/Info.plist
+
+      - name: Exercise archive, template, update feed and desktop UI on Mac
         run: |
           set -euo pipefail
-          xcodebuild -quiet -project QommonHealth.xcodeproj -scheme QommonHealth \
-            -configuration Release -destination 'generic/platform=macOS,variant=Mac Catalyst' \
+          xcodebuild -project QommonHealthMac.xcodeproj -scheme QommonHealthMac \
+            -destination 'platform=macOS,arch=arm64' -derivedDataPath "$RUNNER_TEMP/build" \
+            -resultBundlePath "$RUNNER_TEMP/Mac.xcresult" -parallel-testing-enabled NO \
+            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual test
+
+      - name: Build universal macOS application
+        run: |
+          set -euo pipefail
+          xcodebuild -quiet -project QommonHealthMac.xcodeproj -scheme QommonHealthMac \
+            -configuration Release -destination 'generic/platform=macOS' \
             -derivedDataPath "$RUNNER_TEMP/build" ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
             CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual build
 
-      - name: Run storage and document recognition tests on Mac
-        run: |
-          set -euo pipefail
-          xcodebuild -project QommonHealth.xcodeproj -scheme QommonHealth \
-            -destination 'platform=macOS,variant=Mac Catalyst,arch=arm64' \
-            -derivedDataPath "$RUNNER_TEMP/build" \
-            -only-testing:QommonHealthTests -parallel-testing-enabled NO \
-            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual test
-
-      - name: Create, mount and launch the disk image
-        run: bash scripts/package-mac.sh "$RUNNER_TEMP/build/Build/Products/Release-maccatalyst/QommonHealth.app" "$RUNNER_TEMP/output"
+      - name: Verify both architectures and launch the installed image
+        run: bash scripts/package-mac.sh "$RUNNER_TEMP/build/Build/Products/Release/QommonHealth.app" "$RUNNER_TEMP/output"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -39,3 +41,17 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+
+      - name: Save desktop test screenshots
+        if: always()
+        run: |
+          if [ -d "$RUNNER_TEMP/Mac.xcresult" ]; then
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Mac.xcresult" --output-path "$RUNNER_TEMP/screens"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Mac-screens
+          path: ${{ runner.temp }}/screens
+          if-no-files-found: ignore
+          retention-days: 7

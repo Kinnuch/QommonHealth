@@ -2,7 +2,7 @@ import SwiftUI
 
 struct ProfileView: View {
     let profile: ArchiveProfile?
-    @EnvironmentObject private var store: ArchiveStore
+    @ObservedObject var store: ArchiveStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
     @FocusState private var nameFocused: Bool
@@ -12,7 +12,8 @@ struct ProfileView: View {
     @State private var showsBirthday = false
     @State private var errorMessage: String?
 
-    init(profile: ArchiveProfile?) {
+    init(profile: ArchiveProfile?, store: ArchiveStore) {
+        self.store = store
         self.profile = profile
         _name = State(initialValue: profile?.name ?? "")
         _birthday = State(initialValue: profile?.birthDate)

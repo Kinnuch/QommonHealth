@@ -1,12 +1,13 @@
 import SwiftUI
 
 private enum HomeSheet: Identifiable {
-    case profile, newRecord, detail(UUID)
+    case profile, newRecord, reportTemplate, detail(UUID)
 
     var id: String {
         switch self {
         case .profile: "profile"
         case .newRecord: "new"
+        case .reportTemplate: "template"
         case .detail(let id): id.uuidString
         }
     }
@@ -14,7 +15,7 @@ private enum HomeSheet: Identifiable {
 
 struct ArchiveHomeView: View {
     let profile: ArchiveProfile
-    @EnvironmentObject private var store: ArchiveStore
+    @ObservedObject var store: ArchiveStore
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var department: Department?
     @State private var sheet: HomeSheet?
@@ -30,6 +31,10 @@ struct ArchiveHomeView: View {
                 HStack {
                     ArchiveWordmark()
                     Spacer()
+                    Button { sheet = .reportTemplate } label: {
+                        Image(systemName: "list.number").frame(width: 40, height: 44)
+                    }
+                    .accessibilityLabel("报告模板")
                     Button {
                         sheet = .profile
                     } label: {
@@ -108,11 +113,13 @@ struct ArchiveHomeView: View {
         .sheet(item: $sheet) { item in
             switch item {
             case .profile:
-                ProfileView(profile: profile)
+                ProfileView(profile: profile, store: store)
+            case .reportTemplate:
+                ReportTemplateEditor()
             case .newRecord:
-                ArchiveNavigation { RecordEditorView() }
+                ArchiveNavigation { RecordEditorView(store: store) }
             case .detail(let id):
-                ArchiveNavigation { RecordDetailView(recordID: id) }
+                ArchiveNavigation { RecordDetailView(recordID: id, store: store) }
             }
         }
     }
