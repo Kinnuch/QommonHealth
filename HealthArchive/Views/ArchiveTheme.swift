@@ -26,7 +26,7 @@ struct ArchiveWordmark: View {
             Image(systemName: "cross.case")
                 .font(.system(size: 21, weight: .medium))
             Text(verbatim: "QommonHealth")
-                .font(.system(.headline, design: .rounded, weight: .semibold))
+                .font(.system(.headline, design: .rounded).weight(.semibold))
         }
         .foregroundStyle(ArchiveTheme.accent)
         .accessibilityElement(children: .combine)
@@ -76,4 +76,40 @@ struct ReportDrawing: View {
         }
         .accessibilityHidden(true)
     }
+}
+
+struct ArchiveNavigation<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        if #available(macCatalyst 16.0, iOS 16.0, *) {
+            NavigationStack { content() }
+        } else {
+            NavigationView { content() }
+                .navigationViewStyle(.stack)
+        }
+    }
+}
+
+struct ArchiveAdaptiveRow<Content: View>: View {
+    var spacing: CGFloat = 8
+    var verticalSpacing: CGFloat = 0
+    @ViewBuilder var content: () -> Content
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        if #available(macCatalyst 16.0, iOS 16.0, *) {
+            ViewThatFits(in: .horizontal) {
+                horizontal
+                vertical
+            }
+        } else if typeSize.isAccessibilitySize {
+            vertical
+        } else {
+            horizontal
+        }
+    }
+
+    private var horizontal: some View { HStack(spacing: spacing) { content() } }
+    private var vertical: some View { VStack(alignment: .leading, spacing: verticalSpacing) { content() } }
 }

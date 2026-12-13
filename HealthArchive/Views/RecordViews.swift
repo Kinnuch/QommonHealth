@@ -45,7 +45,7 @@ struct RecordEditorView: View {
     @State private var attachments: [ArchiveAttachment]
     @StateObject private var pendingImports = PendingRecordImports()
     @State private var showingImporter = false
-    @State private var selectedPhotos: [PhotosPickerItem] = []
+    @State private var showsPhotoLibrary = false
     @State private var importTask: Task<Void, Never>?
     @State private var importStatus: String?
     @State private var errorMessage: String?
@@ -65,11 +65,17 @@ struct RecordEditorView: View {
             VStack(alignment: .leading, spacing: 24) {
                 VStack(alignment: .leading, spacing: 10) {
                     RecordSectionLabel(text: "档案名称")
-                    TextField("例如：年度体检报告", text: $title, axis: .vertical)
-                        .font(.title2.weight(.semibold))
-                        .lineLimit(1...3)
-                        .accessibilityLabel("档案名称")
-                        .accessibilityIdentifier("recordTitleInput")
+                    Group {
+                        if #available(iOS 16.0, macCatalyst 16.0, *) {
+                            TextField("例如：年度体检报告", text: $title, axis: .vertical)
+                                .lineLimit(1...3)
+                        } else {
+                            TextField("例如：年度体检报告", text: $title)
+                        }
+                    }
+                    .font(.title2.weight(.semibold))
+                    .accessibilityLabel("档案名称")
+                    .accessibilityIdentifier("recordTitleInput")
                 }
 
                 VStack(alignment: .leading, spacing: 0) {
@@ -108,9 +114,15 @@ struct RecordEditorView: View {
 
                 VStack(alignment: .leading, spacing: 12) {
                     RecordSectionLabel(text: "备注")
-                    TextField("添加就诊或检查备注（选填）", text: $notes, axis: .vertical)
-                        .lineLimit(2...8)
-                        .accessibilityLabel("档案备注")
+                    Group {
+                        if #available(iOS 16.0, macCatalyst 16.0, *) {
+                            TextField("添加就诊或检查备注（选填）", text: $notes, axis: .vertical)
+                                .lineLimit(2...8)
+                        } else {
+                            TextEditor(text: $notes).frame(minHeight: 86)
+                        }
+                    }
+                    .accessibilityLabel("档案备注")
                 }
 
                 VStack(alignment: .leading, spacing: 12) {
@@ -132,10 +144,7 @@ struct RecordEditorView: View {
                         .frame(minHeight: 44)
                         .accessibilityElement(children: .combine)
                     } else {
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 24) { importButtons }
-                            VStack(alignment: .leading, spacing: 0) { importButtons }
-                        }
+                        ArchiveAdaptiveRow(spacing: 24) { importButtons }
                         Text("支持图片、PDF 和纯文本。导入后会保留原件和文字记录。")
                             .font(.footnote)
                             .foregroundStyle(ArchiveTheme.secondaryInk)
@@ -161,7 +170,7 @@ struct RecordEditorView: View {
             }
             ToolbarItem(placement: .confirmationAction) {
                 Button("保存", action: save)
-                    .fontWeight(.semibold)
+                    .font(.body.weight(.semibold))
                     .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || department == nil || importTask != nil)
             }
         }
@@ -175,10 +184,8 @@ struct RecordEditorView: View {
                 }
             }
         }
-        .onChange(of: selectedPhotos) { _, items in
-            guard !items.isEmpty else { return }
-            selectedPhotos = []
-            importDocuments(items.map(RecordImportSource.photo))
+        .sheet(isPresented: $showsPhotoLibrary) {
+            LegacyPhotoPicker(selected: importDocuments)
         }
         .alert("档案处理提示", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
             Button("好") { errorMessage = nil }
@@ -198,9 +205,13 @@ struct RecordEditorView: View {
             Label("从文件导入", systemImage: "folder")
                 .frame(minHeight: 44)
         }
-        PhotosPicker(selection: $selectedPhotos, maxSelectionCount: nil, matching: .images, preferredItemEncoding: .current) {
-            Label("从照片导入", systemImage: "photo")
-                .frame(minHeight: 44)
+        if #available(iOS 16.0, macCatalyst 16.0, *) {
+            PhotoImportButton(selected: importDocuments)
+        } else {
+            Button { showsPhotoLibrary = true } label: {
+                Label("从照片导入", systemImage: "photo")
+                    .frame(minHeight: 44)
+            }
         }
     }
 
@@ -218,11 +229,9 @@ struct RecordEditorView: View {
                     switch source {
                     case let .file(fileURL):
                         url = fileURL
-                    case let .photo(item):
+                    case let .photo(loadPhoto):
                         importStatus = "正在读取照片（\(index + 1)/\(sources.count)）"
-                        guard let transferred = try await item.loadTransferable(type: RecordPhotoFile.self) else {
-                            throw CocoaError(.fileReadUnknown)
-                        }
+                        let transferred = try await loadPhoto()
                         photo = transferred
                         url = transferred.url
                     }
@@ -285,45 +294,134 @@ private final class PendingRecordImports: ObservableObject {
 
 private enum RecordImportSource {
     case file(URL)
-    case photo(PhotosPickerItem)
+    case photo(() async throws -> RecordPhotoFile)
 }
 
-private final class RecordPhotoFile: Transferable {
+private final class RecordPhotoFile {
     let url: URL
 
     init(url: URL) { self.url = url }
-
-    static var transferRepresentation: some TransferRepresentation {
-        FileRepresentation(importedContentType: .image) { received in
-            let input = received.file
-            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
-                                                    attributes: ArchivePaths.directoryAttributes)
-            do {
-                var name = input.lastPathComponent
-                if UTType(filenameExtension: input.pathExtension)?.conforms(to: .image) != true {
-                    guard let image = CGImageSourceCreateWithURL(input as CFURL, nil),
-                          let type = CGImageSourceGetType(image),
-                          let ext = UTType(type as String)?.preferredFilenameExtension else {
-                        throw CocoaError(.fileReadCorruptFile)
-                    }
-                    name = "照片." + ext
-                }
-                let destination = folder.appendingPathComponent(name)
-                try FileManager.default.copyItem(at: input, to: destination)
-                return RecordPhotoFile(url: destination)
-            } catch {
-                try? FileManager.default.removeItem(at: folder)
-                throw error
-            }
-        }
-    }
 
     func discard() {
         try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
     }
 
     deinit { discard() }
+}
+
+@available(iOS 16.0, macCatalyst 16.0, *)
+extension RecordPhotoFile: Transferable {
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .image) { received in
+            try RecordPhotoFile.copying(received.file)
+        }
+    }
+}
+
+@available(iOS 16.0, macCatalyst 16.0, *)
+private struct PhotoImportButton: View {
+    let selected: ([RecordImportSource]) -> Void
+    @State private var photos: [PhotosPickerItem] = []
+
+    var body: some View {
+        PhotosPicker(selection: $photos, maxSelectionCount: nil, matching: .images, preferredItemEncoding: .current) {
+            Label("从照片导入", systemImage: "photo")
+                .frame(minHeight: 44)
+        }
+        .onChange(of: photos) { items in
+            guard !items.isEmpty else { return }
+            photos = []
+            selected(items.map { item in
+                .photo {
+                    guard let file = try await item.loadTransferable(type: RecordPhotoFile.self) else {
+                        throw CocoaError(.fileReadUnknown)
+                    }
+                    return file
+                }
+            })
+        }
+    }
+}
+
+private extension RecordPhotoFile {
+    // The provider's URL expires as soon as its completion handler returns.
+    static func copying(_ input: URL) throws -> RecordPhotoFile {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+                                                attributes: ArchivePaths.directoryAttributes)
+        do {
+            var name = input.lastPathComponent
+            if UTType(filenameExtension: input.pathExtension)?.conforms(to: .image) != true {
+                guard let source = CGImageSourceCreateWithURL(input as CFURL, nil),
+                      let type = CGImageSourceGetType(source),
+                      let ext = UTType(type as String)?.preferredFilenameExtension else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                name = "照片." + ext
+            }
+            let destination = folder.appendingPathComponent(name)
+            try FileManager.default.copyItem(at: input, to: destination)
+            return RecordPhotoFile(url: destination)
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
+    }
+}
+
+private struct LegacyPhotoPicker: UIViewControllerRepresentable {
+    let selected: ([RecordImportSource]) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator { sources in
+            dismiss()
+            selected(sources)
+        }
+    }
+
+    func makeUIViewController(context: Context) -> PHPickerViewController {
+        var configuration = PHPickerConfiguration()
+        configuration.filter = .images
+        configuration.selectionLimit = 0
+        configuration.preferredAssetRepresentationMode = .current
+        let picker = PHPickerViewController(configuration: configuration)
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ picker: PHPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, PHPickerViewControllerDelegate {
+        let finish: ([RecordImportSource]) -> Void
+
+        init(finish: @escaping ([RecordImportSource]) -> Void) {
+            self.finish = finish
+        }
+
+        func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+            let sources = results.map { result in
+                RecordImportSource.photo { try await Self.loadImage(from: result.itemProvider) }
+            }
+            finish(sources)
+        }
+
+        private static func loadImage(from provider: NSItemProvider) async throws -> RecordPhotoFile {
+            try Task.checkCancellation()
+            let type = provider.registeredTypeIdentifiers.first {
+                UTType($0)?.conforms(to: .image) == true
+            } ?? UTType.image.identifier
+            return try await withCheckedThrowingContinuation { continuation in
+                provider.loadFileRepresentation(forTypeIdentifier: type) { url, error in
+                    continuation.resume(with: Result {
+                        if let error { throw error }
+                        guard let url else { throw CocoaError(.fileReadUnknown) }
+                        return try RecordPhotoFile.copying(url)
+                    })
+                }
+            }
+        }
+    }
 }
 
 private struct EditorAttachmentRow: View {
@@ -358,11 +456,16 @@ private struct EditorAttachmentRow: View {
                 .accessibilityLabel("移除\(attachment.originalName)")
             }
             if expanded {
-                TextEditor(text: $attachment.text)
-                    .font(.body)
-                    .scrollContentBackground(.hidden)
-                    .frame(minHeight: 150)
-                    .accessibilityLabel("文档文字")
+                Group {
+                    if #available(iOS 16.0, macCatalyst 16.0, *) {
+                        TextEditor(text: $attachment.text).scrollContentBackground(.hidden)
+                    } else {
+                        TextEditor(text: $attachment.text)
+                    }
+                }
+                .font(.body)
+                .frame(minHeight: 150)
+                .accessibilityLabel("文档文字")
             }
         }
     }
@@ -429,7 +532,7 @@ struct RecordDetailView: View {
                             isExporting = true
                         } label: {
                             Label("导出文字记录", systemImage: "square.and.arrow.up")
-                                .fontWeight(.medium)
+                                .font(.body.weight(.medium))
                                 .frame(minHeight: 44)
                         }
                     }
@@ -438,7 +541,7 @@ struct RecordDetailView: View {
                     .frame(maxWidth: .infinity)
                 }
             } else {
-                ContentUnavailableView("找不到这份档案", systemImage: "folder")
+                Label("找不到这份档案", systemImage: "folder").font(.headline)
             }
         }
         .navigationTitle("档案详情")
@@ -458,11 +561,11 @@ struct RecordDetailView: View {
         }
         .sheet(isPresented: $isEditing) {
             if let record {
-                NavigationStack { RecordEditorView(record: record) }
+                ArchiveNavigation { RecordEditorView(record: record) }
             }
         }
         .sheet(item: $readingDocument) { attachment in
-            NavigationStack { RecordTextView(document: attachment) }
+            ArchiveNavigation { RecordTextView(document: attachment) }
         }
         .quickLookPreview($previewURL)
         .fileExporter(isPresented: $isExporting, document: exportFile, contentType: exportType, defaultFilename: exportName) { result in

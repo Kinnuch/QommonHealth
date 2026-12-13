@@ -93,7 +93,9 @@ struct ProfileView: View {
             }
             .padding(.horizontal, 24)
         }
+        #if !targetEnvironment(macCatalyst)
         .scrollDismissesKeyboard(.interactively)
+        #endif
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 12) {
                 if profile == nil {
@@ -121,8 +123,10 @@ struct ProfileView: View {
         .foregroundStyle(ArchiveTheme.ink)
         .sheet(isPresented: $showsBirthday) {
             BirthdayPicker(initial: birthday) { birthday = $0 }
+                #if !targetEnvironment(macCatalyst)
                 .presentationDetents([.height(350), .large])
                 .presentationDragIndicator(.visible)
+                #endif
         }
         .alert("无法保存档案人信息", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
             Button("好") { errorMessage = nil }
@@ -161,7 +165,7 @@ private struct BirthdayPicker: View {
     }
 
     var body: some View {
-        NavigationStack {
+        ArchiveNavigation {
             DatePicker("出生日期", selection: $selection, in: ...Date.now, displayedComponents: .date)
                 #if targetEnvironment(macCatalyst)
                 .datePickerStyle(.automatic)

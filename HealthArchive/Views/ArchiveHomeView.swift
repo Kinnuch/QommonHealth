@@ -60,9 +60,9 @@ struct ArchiveHomeView: View {
                 }
                 .background(ArchiveTheme.mint, in: RoundedRectangle(cornerRadius: 16))
 
-                ViewThatFits(in: .horizontal) {
-                    HStack { sectionTitle; Spacer(minLength: 12); departmentMenu }
-                    VStack(alignment: .leading, spacing: 0) { sectionTitle; departmentMenu }
+                ArchiveAdaptiveRow(spacing: 12) {
+                    sectionTitle.frame(maxWidth: .infinity, alignment: .leading)
+                    departmentMenu
                 }
                 .padding(.top, 26)
                 Rectangle().fill(ArchiveTheme.rule).frame(height: 1)
@@ -110,9 +110,9 @@ struct ArchiveHomeView: View {
             case .profile:
                 ProfileView(profile: profile)
             case .newRecord:
-                NavigationStack { RecordEditorView() }
+                ArchiveNavigation { RecordEditorView() }
             case .detail(let id):
-                NavigationStack { RecordDetailView(recordID: id) }
+                ArchiveNavigation { RecordDetailView(recordID: id) }
             }
         }
     }
@@ -155,7 +155,7 @@ private struct RecordRow: View {
         HStack(spacing: 15) {
             VStack(spacing: 2) {
                 Text(record.date, format: .dateTime.day(.twoDigits))
-                    .font(.system(.title, design: .rounded, weight: .medium))
+                    .font(.system(.title, design: .rounded).weight(.medium))
                 Text(record.date, format: .dateTime.year().month(.twoDigits))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(ArchiveTheme.secondaryInk)
@@ -163,9 +163,9 @@ private struct RecordRow: View {
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 7) {
                 Text(record.title).font(.headline).multilineTextAlignment(.leading)
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 10) { departmentLabel; attachmentLabel }
-                    VStack(alignment: .leading, spacing: 4) { departmentLabel; attachmentLabel }
+                ArchiveAdaptiveRow(spacing: 10, verticalSpacing: 4) {
+                    departmentLabel
+                    attachmentLabel
                 }
                 .font(.caption)
                 .foregroundStyle(ArchiveTheme.secondaryInk)

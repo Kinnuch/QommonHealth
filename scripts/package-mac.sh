@@ -21,7 +21,15 @@ minimum=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$plist")
 echo "QommonHealth $version requires macOS $minimum"
 binary="$app/Contents/MacOS/QommonHealth"
 xcrun lipo "$binary" -verify_arch arm64 x86_64
-xcrun vtool -show-build "$binary"
+# Monterey uses Mac Catalyst 15. Check launch metadata and both Mach-O slices.
+test "$minimum" = 12.0
+for arch in arm64 x86_64; do
+    details=$(xcrun vtool -arch "$arch" -show-build "$binary")
+    echo "$details"
+    grep -Eq 'platform[[:space:]]+MACCATALYST' <<< "$details"
+    grep -Eq 'minos[[:space:]]+15\.0(\.0)?$' <<< "$details"
+    echo "Confirmed Monterey deployment target for $arch"
+done
 ls "$app/Contents/Resources"
 codesign --verify --deep --strict --verbose=2 "$app"
 codesign -d --entitlements - --xml "$app" > "$work/entitlements.plist"
@@ -30,7 +38,7 @@ for key in com.apple.security.app-sandbox com.apple.security.files.user-selected
     test "$(/usr/libexec/PlistBuddy -c "Print :$key" "$work/entitlements.plist")" = true
 done
 
-image="QommonHealth-$version-macOS-universal.dmg"
+image="QommonHealth-$version-macOS-Monterey-universal.dmg"
 hdiutil create -fs HFS+ -volname QommonHealth -srcfolder "$work/stage" -format UDZO "$output/$image"
 hdiutil verify "$output/$image"
 hdiutil attach -readonly -nobrowse -mountpoint "$mountpoint" "$output/$image"

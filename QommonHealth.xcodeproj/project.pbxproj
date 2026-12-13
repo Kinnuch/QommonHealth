@@ -65,7 +65,8 @@
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
 				SUPPORTS_MACCATALYST = YES;
 				"TARGETED_DEVICE_FAMILY[sdk=macosx*]" = "2";
-				"MACOSX_DEPLOYMENT_TARGET[sdk=macosx*]" = "14.0";
+				"MACOSX_DEPLOYMENT_TARGET[sdk=macosx*]" = "12.0";
+				"IPHONEOS_DEPLOYMENT_TARGET[sdk=macosx*]" = "15.0";
 				ENABLE_TESTABILITY = "YES";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				ONLY_ACTIVE_ARCH = "YES";
@@ -82,7 +83,8 @@
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
 				SUPPORTS_MACCATALYST = YES;
 				"TARGETED_DEVICE_FAMILY[sdk=macosx*]" = "2";
-				"MACOSX_DEPLOYMENT_TARGET[sdk=macosx*]" = "14.0";
+				"MACOSX_DEPLOYMENT_TARGET[sdk=macosx*]" = "12.0";
+				"IPHONEOS_DEPLOYMENT_TARGET[sdk=macosx*]" = "15.0";
 				SWIFT_COMPILATION_MODE = "wholemodule";
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";

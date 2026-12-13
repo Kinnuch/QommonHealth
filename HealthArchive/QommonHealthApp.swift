@@ -20,13 +20,14 @@ struct QommonHealthApp: App {
         WindowGroup {
             Group {
                 if let issue = store.loadError {
-                    ContentUnavailableView {
+                    VStack(spacing: 16) {
                         Label("暂时无法读取档案", systemImage: "folder.badge.questionmark")
-                    } description: {
-                        Text(issue)
-                    } actions: {
+                            .font(.title2.weight(.semibold))
+                        Text(issue).foregroundStyle(.secondary)
                         Button("重新读取") { store.reload() }
                     }
+                    .multilineTextAlignment(.center)
+                    .padding()
                 } else if let profile = store.profile {
                     ArchiveHomeView(profile: profile)
                 } else {
