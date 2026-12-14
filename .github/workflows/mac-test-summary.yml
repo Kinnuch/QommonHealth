@@ -24,8 +24,9 @@ jobs:
           from pathlib import Path
           import sys, re
           lines=Path(sys.argv[2]).read_text(errors="replace").splitlines()
+          dialogs=[line for line in lines if re.search(r"(?:Button|StaticText|Sheet|Dialog|Window), 0x", line) and len(line)<1200]
           selected=[line for line in lines if re.search(r"error: |Failing tests|Test Case .*failed|XCTAssert|failureText|failureMessage|failureReason|Test Failure|not hittable|\[Sparkle\]|Unable to find|\.swift:\d+:|Install Update|Install and Relaunch|does not exist|Failed to|QommonHealth.*Error Domain|\bExecuted \d+ tests|\*\* TEST",line,re.I) and len(line)<1800]
-          for row in selected[-38:]:
+          for row in selected[-16:] + dialogs[:25]:
               value=re.sub(r"\x1b\[[0-9;]*m", "", row).replace("%","%25").replace("\r","").replace("\n"," ")[:560]
               print(f"::notice title=Mac test {sys.argv[1]}::{value}")
           PY
