@@ -1,0 +1,52 @@
+name: Stage verified Mac download
+on:
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: Successful Mac packaging run
+        required: true
+permissions:
+  actions: read
+  contents: write
+jobs:
+  copy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check package provenance
+        env:
+          RUN_ID: ${{ inputs.source_run }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > "$RUNNER_TEMP/run.json"
+          jq -e '.path == ".github/workflows/package-mac.yml" and .conclusion == "success" and .head_branch == "main" and .event == "workflow_dispatch" and .head_repository.full_name == env.GITHUB_REPOSITORY' "$RUNNER_TEMP/run.json"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source_run }}
+          name: QommonHealth-macOS
+          path: ${{ runner.temp }}/validated
+      - name: Mirror the exact Mac build at an immutable revision
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/validated"
+          images=(QommonHealth-*-macOS-Monterey-universal.dmg)
+          test "${#images[@]}" = 1
+          name="${images[0]}"
+          [[ "$name" =~ ^QommonHealth-[0-9]+\.[0-9]+\.[0-9]+-macOS-Monterey-universal\.dmg$ ]]
+          test -f "$name" && test ! -L "$name"
+          test "$(sha256sum "$name" | cut -d' ' -f1)" = "$(cut -d' ' -f1 "$name.sha256")"
+          cd "$GITHUB_WORKSPACE"
+          branch=codex/mac-downloads
+          parents=()
+          if git ls-remote --exit-code origin "refs/heads/$branch" >/dev/null; then
+            git fetch --depth=1 origin "refs/heads/$branch"
+            parents=(-p FETCH_HEAD)
+          fi
+          blob=$(git hash-object -w "$RUNNER_TEMP/validated/$name")
+          tree=$(printf '100644 blob %s\t%s\n' "$blob" "$name" | git mktree)
+          rev=$(git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit-tree "$tree" "${parents[@]}" -m "Mirror $name [skip ci]")
+          git push origin "$rev:refs/heads/$branch"
+          echo "::notice::Mirror $rev: $(sha256sum "$RUNNER_TEMP/validated/$name" | cut -d' ' -f1)"

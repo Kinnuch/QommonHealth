@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Create and verify signed Sparkle feeds. Sign on the release PC, never in CI.
 
-Run 'init' once as the Windows account responsible for signing. To advance a
-release, publish the checked .dmg under v<version> on GitHub, then run:
-    python scripts/mac-update.py publish path/to/package.dmg --version 1.1.0 --build 2 --notes "本次更新说明"
-Commit updates/appcast.xml after successful verification. The signing key lives
+Run 'init' once as the Windows account responsible for signing. Put the DMG
+on the dedicated distribution branch and check its immutable revision, then run:
+    python scripts/mac-update.py publish path/to/package.dmg --version 1.3.0 --build 4 --mirror-sha <commit> --notes "本次更新说明"
+Attach the adjacent appcast.xml and the same DMG to the matching GitHub release.
+Publish the release, then commit updates/appcast.xml. The signing key lives
 outside the repository and is encrypted with current-user Windows DPAPI.
 """
 import argparse
@@ -27,6 +28,7 @@ PUBLIC = ROOT / "updates" / "ed25519.pub"
 FEED = PUBLIC.with_name("appcast.xml")
 FEED_URL = "https://raw.githubusercontent.com/Kinnuch/QommonHealth/main/updates/appcast.xml"
 RELEASES = "https://github.com/Kinnuch/QommonHealth/releases"
+RAW = "https://raw.githubusercontent.com/Kinnuch/QommonHealth"
 NS = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 TRAILER = re.compile(rb"<!-- sparkle-signatures:\nedSignature: ([A-Za-z0-9+/=]+)\nlength: (\d+)\n-->\n\Z")
 ET.register_namespace("sparkle", NS)
@@ -118,7 +120,11 @@ def verify(data, archive_path=None, online=False):
         return 0
     enclosure = item.find("enclosure")
     url = enclosure.attrib["url"]
-    require(url.startswith(RELEASES + "/download/"), "Unexpected release origin")
+    version = item.findtext(f"{{{NS}}}shortVersionString")
+    name = f"QommonHealth-{version}-macOS-Monterey-universal.dmg"
+    official = f"{RELEASES}/download/v{version}/{name}"
+    mirrored = re.fullmatch(re.escape(RAW) + r"/[0-9a-f]{40}/" + re.escape(name), url)
+    require(url == official or mirrored, "Unexpected release origin")
     size = int(enclosure.attrib["length"])
     require(0 < size <= 512 * 1024 * 1024, "Unexpected package size")
     if online:
@@ -143,7 +149,9 @@ def main():
     publish.add_argument("--version", required=True)
     publish.add_argument("--build", type=int, required=True)
     publish.add_argument("--notes", required=True)
+    publish.add_argument("--mirror-sha", required=True)
     check = commands.add_parser("verify")
+    check.add_argument("--fallback", action="store_true")
     source = check.add_mutually_exclusive_group()
     source.add_argument("--online", action="store_true")
     source.add_argument("--dmg", type=Path)
@@ -156,7 +164,12 @@ def main():
         read_feed(FEED.read_bytes())
         print("Public key and signed feed verified")
     elif args.command == "verify":
-        data = download(FEED_URL, 1_048_576) if args.online else FEED.read_bytes()
+        address = RELEASES + "/latest/download/appcast.xml" if args.fallback else FEED_URL
+        require(not args.fallback or args.online or args.dmg, "Supply --online or --dmg when using --fallback")
+        if args.online:
+            data = download(address, 1_048_576)
+        else:
+            data = (args.dmg.with_name("appcast.xml") if args.fallback else FEED).read_bytes()
         verify(data, args.dmg, args.online)
     elif args.command == "publish":
         require(re.fullmatch(r"\d+\.\d+\.\d+", args.version), "Use a stable three-part version")
@@ -168,10 +181,15 @@ def main():
         require(args.build > old_build, "Increase CFBundleVersion before publishing")
         archive = args.dmg.read_bytes()
         require(archive[-512:-508] == b"koly", "Expected a UDIF disk image")
-        url = f"{RELEASES}/download/v{args.version}/{args.dmg.name}"
-        require(download(url, len(archive)) == archive, "GitHub package differs from local DMG")
-        data = signed_feed(key, (args.version, args.build, url, archive, args.notes))
+        require(re.fullmatch("[0-9a-f]{40}", args.mirror_sha), "Expected an immutable Git commit")
+        mirror = f"{RAW}/{args.mirror_sha}/{args.dmg.name}"
+        require(download(mirror, len(archive)) == archive, "Mirror differs from the verified DMG")
+        release = f"{RELEASES}/download/v{args.version}/{args.dmg.name}"
+        data = signed_feed(key, (args.version, args.build, mirror, archive, args.notes))
+        fallback = signed_feed(key, (args.version, args.build, release, archive, args.notes))
         verify(data, args.dmg)
+        verify(fallback, args.dmg)
+        args.dmg.with_name("appcast.xml").write_bytes(fallback)
         with tempfile.NamedTemporaryFile(dir=FEED.parent, delete=False) as stream:
             stream.write(data)
         os.replace(stream.name, FEED)
