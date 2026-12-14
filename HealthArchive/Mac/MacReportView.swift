@@ -315,7 +315,7 @@ struct MacReportPane: View {
                 .frame(height: geometry.size.height, alignment: .topLeading)
                 .background(MacTheme.paper)
                 .overlay(MacTheme.accent.opacity(header ? 0.095 : 0.035))
-                .overlay(Divider(), alignment: .trailing)
+                .overlay(Rectangle().fill(Color.secondary.opacity(0.18)).frame(width: 1), alignment: .trailing)
                 .offset(x: max(0, -geometry.frame(in: .named("reportColumns")).minX))
         }.allowsHitTesting(false))
     }
