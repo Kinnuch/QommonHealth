@@ -5,7 +5,7 @@ on:
       runner:
         description: macOS image
         type: choice
-        options: [macos-15, macos-15-intel, macos-26]
+        options: [macos-15, macos-15-intel, macos-26, macos-26-intel]
         default: macos-15
 
 permissions:
@@ -16,7 +16,7 @@ jobs:
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 25
     env:
-      DEVELOPER_DIR: ${{ inputs.runner == 'macos-26' && '/Applications/Xcode.app/Contents/Developer' || '/Applications/Xcode_16.4.app/Contents/Developer' }}
+      DEVELOPER_DIR: ${{ startsWith(inputs.runner, 'macos-26') && '/Applications/Xcode.app/Contents/Developer' || '/Applications/Xcode_16.4.app/Contents/Developer' }}
     steps:
       - uses: actions/checkout@v4
       - name: Verify and prepare Sparkle

@@ -5,7 +5,7 @@ on:
       runner:
         description: macOS image
         type: choice
-        options: [macos-15, macos-15-intel, macos-26]
+        options: [macos-15, macos-15-intel, macos-26, macos-26-intel]
         default: macos-15
       source_run:
         description: Successful Mac package run to upgrade from
@@ -19,7 +19,7 @@ jobs:
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 16
     env:
-      DEVELOPER_DIR: ${{ inputs.runner == 'macos-26' && '/Applications/Xcode.app/Contents/Developer' || '/Applications/Xcode_16.4.app/Contents/Developer' }}
+      DEVELOPER_DIR: ${{ startsWith(inputs.runner, 'macos-26') && '/Applications/Xcode.app/Contents/Developer' || '/Applications/Xcode_16.4.app/Contents/Developer' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -43,7 +43,16 @@ jobs:
         run: |
           set -euo pipefail
           bash scripts/prepare-sparkle.sh HealthArchive/Mac/Info.plist
-          open -n /Users/Shared/QommonHealthUpgradeFixture/QommonHealth.app
+          xcodebuild -project QommonHealthMac.xcodeproj -scheme QommonHealthMac \
+            -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$RUNNER_TEMP/build" \
+            SWIFT_ACTIVE_COMPILATION_CONDITIONS="DEBUG UPGRADE_PROBE" \
+            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual build-for-testing
+          fixture="$RUNNER_TEMP/build/Build/Products/Debug/QommonHealth.app"
+          mv "$fixture" "$RUNNER_TEMP/unused-debug-build"
+          ditto /Users/Shared/QommonHealthUpgradeFixture/QommonHealth.app "$fixture"
+          codesign --verify --deep --strict "$fixture"
+          ln -s "$fixture" /Users/Shared/QommonHealthUpgradeFixture/Installed.app
+          open -n "$fixture"
           sleep 5
           pgrep -x QommonHealth
           xcodebuild -project QommonHealthMac.xcodeproj -scheme QommonHealthMac \
@@ -51,11 +60,11 @@ jobs:
             -resultBundlePath "$RUNNER_TEMP/Upgrade.xcresult" -parallel-testing-enabled NO \
             -only-testing:QommonHealthMacUITests/InstalledUpgradeTests \
             SWIFT_ACTIVE_COMPILATION_CONDITIONS="DEBUG UPGRADE_PROBE" \
-            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual test
+            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual test-without-building
       - name: Inspect installed version and updater events
         if: always()
         run: |
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "/Users/Shared/QommonHealthUpgradeFixture/QommonHealth.app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "/Users/Shared/QommonHealthUpgradeFixture/Installed.app/Contents/Info.plist"
           /usr/bin/log show --last 5m --style compact --info --predicate 'process == "QommonHealth" OR process == "Autoupdate" OR process == "Updater" OR process == "Installer" OR process == "Downloader"' | grep -Ei 'Sparkle|error|updat|fail|signatur|invalid|denied|permission' | tail -n 90 || true
           xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/Upgrade.xcresult" || true
           xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Upgrade.xcresult" --output-path "$RUNNER_TEMP/screens"

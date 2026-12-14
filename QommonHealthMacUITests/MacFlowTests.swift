@@ -164,18 +164,21 @@ final class MacFlowTests: XCTestCase {
 final class InstalledUpgradeTests: XCTestCase {
     func testInstallFromSignedFeed() throws {
         continueAfterFailure = false
-        let url = URL(fileURLWithPath: "/Users/Shared/QommonHealthUpgradeFixture/QommonHealth.app")
+        let url = URL(fileURLWithPath: "/Users/Shared/QommonHealthUpgradeFixture/Installed.app")
         func version() -> Int {
             let plist = NSDictionary(contentsOf: url.appendingPathComponent("Contents/Info.plist"))
             return Int(plist?["CFBundleVersion"] as? String ?? "") ?? 0
         }
         let previous = version()
         XCTAssertGreaterThan(previous, 0)
-        let app = XCUIApplication(bundleIdentifier: "io.github.kinnuch.QommonHealth")
+        let app = XCUIApplication()
         app.activate()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15))
-        let originalPID = try XCTUnwrap(NSRunningApplication.runningApplications(
-            withBundleIdentifier: "io.github.kinnuch.QommonHealth").first?.processIdentifier)
+        let installed = try XCTUnwrap(NSRunningApplication.runningApplications(
+            withBundleIdentifier: "io.github.kinnuch.QommonHealth").first)
+        let originalPID = installed.processIdentifier
+        XCTAssertEqual(installed.bundleURL?.resolvingSymlinksInPath().path, url.resolvingSymlinksInPath().path)
+        print("Installed source", previous, "at", installed.bundleURL?.path ?? "unknown")
         let accept = app.buttons.matching(NSPredicate(format:
             "label IN %@ OR title IN %@", ["Install Update", "安装更新", "安裝更新"], ["Install Update", "安装更新", "安裝更新"])).firstMatch
         if !accept.waitForExistence(timeout: 12) {
@@ -200,6 +203,7 @@ final class InstalledUpgradeTests: XCTestCase {
         }, object: nil)
         wait(for: [done], timeout: 60)
         XCTAssertGreaterThan(version(), previous)
+        print("Upgrade verified", previous, "to", version())
     }
 }
 #endif
