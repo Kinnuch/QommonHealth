@@ -183,7 +183,15 @@ def main():
         require(archive[-512:-508] == b"koly", "Expected a UDIF disk image")
         require(re.fullmatch("[0-9a-f]{40}", args.mirror_sha), "Expected an immutable Git commit")
         mirror = f"{RAW}/{args.mirror_sha}/{args.dmg.name}"
-        require(download(mirror, len(archive)) == archive, "Mirror differs from the verified DMG")
+        # Check the exact file bound to the immutable mirror revision. Git's blob ID
+        # covers length and every byte, even on a host with unreliable large downloads.
+        import json
+        tree_url = f"https://api.github.com/repos/Kinnuch/QommonHealth/git/trees/{args.mirror_sha}"
+        tree = json.loads(download(tree_url, 1_048_576))
+        entry = next((f for f in tree["tree"] if f["path"] == args.dmg.name), None)
+        oid = hashlib.sha1(b"blob " + str(len(archive)).encode("ascii") + b"\x00" + archive).hexdigest()
+        require(entry and entry["type"] == "blob" and entry["size"] == len(archive)
+                and entry["sha"] == oid, "Mirror differs from the verified DMG")
         release = f"{RELEASES}/download/v{args.version}/{args.dmg.name}"
         data = signed_feed(key, (args.version, args.build, mirror, archive, args.notes))
         fallback = signed_feed(key, (args.version, args.build, release, archive, args.notes))
