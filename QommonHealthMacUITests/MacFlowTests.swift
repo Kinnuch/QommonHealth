@@ -190,8 +190,7 @@ final class InstalledUpgradeTests: XCTestCase {
             return
         }
         accept.click()
-        let titles = ["Install and Relaunch", "Install & Relaunch", "安装并重新启动", "安装并重新打开", "安装并重启"]
-        let restart = app.buttons.matching(NSPredicate(format: "label IN %@ OR title IN %@", titles, titles)).firstMatch
+        let restart = app.buttons["SUStatusInstallAndRelaunch"]
         if !restart.waitForExistence(timeout: 65) {
             XCTFail("Missing restart prompt: " + app.debugDescription)
             return
