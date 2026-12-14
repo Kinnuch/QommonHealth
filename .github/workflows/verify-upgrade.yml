@@ -33,17 +33,20 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP/previous"
           shasum -a 256 -c *.sha256
-          mkdir -p "$HOME/Applications" "$RUNNER_TEMP/previous-volume"
+          mkdir -p "/Users/Shared/QommonHealthUpgradeFixture" "$RUNNER_TEMP/previous-volume"
           hdiutil attach -readonly -nobrowse -mountpoint "$RUNNER_TEMP/previous-volume" *.dmg
-          ditto "$RUNNER_TEMP/previous-volume/QommonHealth.app" "$HOME/Applications/QommonHealth.app"
+          ditto "$RUNNER_TEMP/previous-volume/QommonHealth.app" "/Users/Shared/QommonHealthUpgradeFixture/QommonHealth.app"
           hdiutil detach "$RUNNER_TEMP/previous-volume"
-          codesign --verify --deep --strict "$HOME/Applications/QommonHealth.app"
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$HOME/Applications/QommonHealth.app/Contents/Info.plist"
+          codesign --verify --deep --strict "/Users/Shared/QommonHealthUpgradeFixture/QommonHealth.app"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "/Users/Shared/QommonHealthUpgradeFixture/QommonHealth.app/Contents/Info.plist"
       - name: Check, download, install and relaunch
         run: |
           set -euo pipefail
           bash scripts/prepare-sparkle.sh HealthArchive/Mac/Info.plist
-          xcodebuild -quiet -project QommonHealthMac.xcodeproj -scheme QommonHealthMac \
+          open -n /Users/Shared/QommonHealthUpgradeFixture/QommonHealth.app
+          sleep 5
+          pgrep -x QommonHealth
+          xcodebuild -project QommonHealthMac.xcodeproj -scheme QommonHealthMac \
             -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$RUNNER_TEMP/build" \
             -resultBundlePath "$RUNNER_TEMP/Upgrade.xcresult" -parallel-testing-enabled NO \
             -only-testing:QommonHealthMacUITests/InstalledUpgradeTests \
@@ -52,8 +55,9 @@ jobs:
       - name: Inspect installed version and updater events
         if: always()
         run: |
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$HOME/Applications/QommonHealth.app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "/Users/Shared/QommonHealthUpgradeFixture/QommonHealth.app/Contents/Info.plist"
           /usr/bin/log show --last 5m --style compact --info --predicate 'process == "QommonHealth" OR process == "Autoupdate" OR process == "Updater" OR process == "Installer" OR process == "Downloader"' | grep -Ei 'Sparkle|error|updat|fail|signatur|invalid|denied|permission' | tail -n 90 || true
+          xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/Upgrade.xcresult" || true
           xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Upgrade.xcresult" --output-path "$RUNNER_TEMP/screens"
       - uses: actions/upload-artifact@v4
         if: always()
