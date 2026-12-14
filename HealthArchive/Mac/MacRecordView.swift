@@ -388,7 +388,7 @@ struct MacRecordDetail: View {
                             .foregroundStyle(.secondary)
                         }
                         MacReportPane(store: store, record: record, editing: $editingReport,
-                                      showsTemplate: $showsTemplate, width: max(0, bounds.size.width - 48))
+                                      showsTemplate: $showsTemplate, width: max(0, bounds.size.width - 64))
                         if !record.attachments.isEmpty {
                             Divider()
                             DisclosureGroup("原始文档", isExpanded: $originalsExpanded) {

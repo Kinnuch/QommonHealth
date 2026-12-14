@@ -59,10 +59,12 @@ final class MacFlowTests: XCTestCase {
         editor.typeKey("a", modifierFlags: .command)
         editor.typeText("Lin")
         app.buttons["saveReportEdits"].click()
-        let switcher = app.segmentedControls["reportMode"]
-        XCTAssertTrue(switcher.waitForExistence(timeout: 5))
-        switcher.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5)).click()
-        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "compareRecords").firstMatch.waitForExistence(timeout: 5))
+        let table = app.radioButtons["表格"]
+        XCTAssertTrue(table.waitForExistence(timeout: 5))
+        table.click()
+        let comparison = app.descendants(matching: .any).matching(identifier: "compareRecords").firstMatch
+        XCTAssertTrue(comparison.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts.matching(identifier: "reportValue-name").count, 2)
         capture("表格对比", app)
         editReport.click()
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
@@ -71,7 +73,7 @@ final class MacFlowTests: XCTestCase {
         editor.typeKey("a", modifierFlags: .command)
         editor.typeText("Discard")
         app.buttons["cancelReportEdits"].click()
-        switcher.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).click()
+        app.radioButtons["顺序"].click()
         app.buttons["reportTemplate"].click()
         XCTAssertTrue(app.buttons["恢复默认模板"].waitForExistence(timeout: 5))
         capture("Mac 报告模板", app)

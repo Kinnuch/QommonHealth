@@ -266,7 +266,7 @@ struct MacReportPane: View {
 
     private func comparisonTable(_ reports: [MacReportColumn], _ fields: [ReportTemplate.Field]) -> some View {
         let labelWidth: CGFloat = 92
-        let cellWidth = max(162, floor((width - labelWidth) / CGFloat(max(1, reports.count))))
+        let cellWidth = max(150, floor((width - labelWidth) / CGFloat(max(1, reports.count))))
         return ScrollView(.horizontal, showsIndicators: true) {
             VStack(alignment: .leading, spacing: 0) {
                 tableRow("报告", width: labelWidth, header: true) {
