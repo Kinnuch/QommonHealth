@@ -82,6 +82,7 @@ struct ArchiveAttachment: Identifiable, Codable, Hashable, Sendable {
     var storedName: String
     var text: String
     var pageCount = 1
+    var reportOverrides: [String: String]? = nil
 }
 
 struct HealthRecord: Identifiable, Codable, Hashable, Sendable {
@@ -91,6 +92,7 @@ struct HealthRecord: Identifiable, Codable, Hashable, Sendable {
     var department: Department
     var notes = ""
     var attachments: [ArchiveAttachment] = []
+    var reportOverrides: [String: String]? = nil
 }
 
 enum ArchivePaths {
@@ -136,12 +138,13 @@ enum ArchivePaths {
     }
 }
 
-private enum ArchiveError: LocalizedError {
+enum ArchiveError: LocalizedError {
     case missingName, missingTitle, invalidBirthday, missingProfile
-    case invalidAttachment, unsupportedFormat, unreadableArchive
+    case invalidAttachment, unsupportedFormat, unreadableArchive, changedReport
 
     var errorDescription: String? {
         switch self {
+        case .changedReport: "档案或报告已发生变化，请重新打开后编辑。"
         case .missingName: "请输入档案人的姓名。"
         case .missingTitle: "请输入档案名称。"
         case .invalidBirthday: "出生日期应为今天或更早。"
@@ -221,6 +224,35 @@ final class ArchiveStore: ObservableObject {
         updated.insert(value, at: 0)
         try commit(ArchiveSnapshot(profile: profile, records: Self.ordered(updated)))
         removeUnusedOriginals(from: old?.attachments ?? [])
+    }
+
+    /// Validate the entire comparison before committing a single archive snapshot.
+    func saveReportEdits(_ edited: [HealthRecord]) throws {
+        guard !edited.isEmpty else { return }
+        guard profile != nil else { throw ArchiveError.missingProfile }
+        var pending: [UUID: HealthRecord] = [:]
+        for edit in edited {
+            guard pending.updateValue(edit, forKey: edit.id) == nil else { throw ArchiveError.changedReport }
+        }
+        var updated = records
+        for index in updated.indices {
+            guard let edit = pending.removeValue(forKey: updated[index].id) else { continue }
+            var reports: [UUID: ArchiveAttachment] = [:]
+            for document in edit.attachments {
+                guard reports.updateValue(document, forKey: document.id) == nil else {
+                    throw ArchiveError.changedReport
+                }
+            }
+            updated[index].reportOverrides = edit.reportOverrides
+            for row in updated[index].attachments.indices {
+                let id = updated[index].attachments[row].id
+                guard let change = reports.removeValue(forKey: id) else { throw ArchiveError.changedReport }
+                updated[index].attachments[row].reportOverrides = change.reportOverrides
+            }
+            guard reports.isEmpty else { throw ArchiveError.changedReport }
+        }
+        guard pending.isEmpty else { throw ArchiveError.changedReport }
+        try commit(ArchiveSnapshot(profile: profile, records: updated))
     }
 
     func deleteRecord(id: UUID) throws {

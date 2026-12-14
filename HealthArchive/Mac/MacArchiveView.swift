@@ -36,7 +36,7 @@ struct QommonHealthMacApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("新建档案") { selection.present(.create) }
                     .keyboardShortcut("n")
-                    .disabled(store.profile == nil || store.loadError != nil || selection.sheet != nil)
+                    .disabled(store.profile == nil || store.loadError != nil || selection.sheet != nil || selection.editingReport)
             }
             CommandGroup(after: .appInfo) {
                 Button("检查更新…") { updater.checkForUpdates() }
@@ -44,7 +44,7 @@ struct QommonHealthMacApp: App {
                 Toggle("自动检查更新", isOn: $updater.automaticallyChecksForUpdates)
                 Divider()
                 Button("报告模板…") { selection.present(.reportTemplate) }
-                    .disabled(selection.sheet != nil)
+                    .disabled(selection.sheet != nil || selection.editingReport)
             }
         }
     }
@@ -79,9 +79,10 @@ final class MacSelection: ObservableObject {
     @Published var department: Department?
     @Published var recordID: UUID?
     @Published var search = ""
+    @Published var editingReport = false
 
     func present(_ sheet: MacSheet) {
-        guard self.sheet == nil else { return }
+        guard self.sheet == nil, !editingReport else { return }
         self.sheet = sheet
     }
 
@@ -91,9 +92,11 @@ final class MacSelection: ObservableObject {
             guard department == nil || record.department == department else { return false }
             return keyword.isEmpty || record.title.localizedCaseInsensitiveContains(keyword)
                 || record.notes.localizedCaseInsensitiveContains(keyword)
-                || record.attachments.contains {
-                    $0.originalName.localizedCaseInsensitiveContains(keyword)
-                    || $0.text.localizedCaseInsensitiveContains(keyword)
+                || record.reportOverrides?.values.contains { $0.localizedCaseInsensitiveContains(keyword) } == true
+                || record.attachments.contains { item in
+                    item.originalName.localizedCaseInsensitiveContains(keyword)
+                    || item.text.localizedCaseInsensitiveContains(keyword)
+                    || item.reportOverrides?.values.contains { $0.localizedCaseInsensitiveContains(keyword) } == true
                 }
         }
     }
@@ -153,11 +156,14 @@ struct MacArchiveView: View {
         return HSplitView {
             sidebar(profile)
                 .frame(minWidth: 175, idealWidth: 204, maxWidth: 270)
+                .disabled(selection.editingReport)
             records(visible, selected: active?.id)
                 .frame(minWidth: 238, idealWidth: 300, maxWidth: 460)
+                .disabled(selection.editingReport)
             Group {
                 if let active {
-                    MacRecordDetail(store: store, record: active, edit: { selection.present(.edit(active)) })
+                    MacRecordDetail(store: store, record: active, edit: { selection.present(.edit(active)) },
+                                    editingChanged: { selection.editingReport = $0 })
                         .id(active.id)
                 } else {
                     VStack(spacing: 14) {

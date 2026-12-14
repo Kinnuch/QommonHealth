@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 final class MacFlowTests: XCTestCase {
@@ -25,6 +26,11 @@ final class MacFlowTests: XCTestCase {
             XCTAssertTrue(field.waitForExistence(timeout: 5))
             field.click()
             field.typeText(title)
+            XCTAssertTrue(app.buttons["importImages"].exists)
+            if title == "First visit" {
+                addText("初诊报告", text: "姓名：林安\n科室：乳腺科\n检查内容：超声检查\n记录范围：左侧、右侧。", in: app)
+                addText("复查报告", text: "姓名：林安\n科室：乳腺科\n检查内容：复查记录\n已核对原始文档。", in: app)
+            }
             app.buttons["saveRecord"].click()
             XCTAssertTrue(app.buttons[title].waitForExistence(timeout: 5))
         }
@@ -43,7 +49,29 @@ final class MacFlowTests: XCTestCase {
         app.buttons["Follow up"].click()
         app.buttons["Reviewed"].click()
         XCTAssertTrue(app.buttons["exportReport"].exists)
-        capture("Mac 档案列表及详情", app)
+        capture("顺序视图", app)
+        let editReport = app.buttons["editReport"]
+        XCTAssertTrue(editReport.waitForExistence(timeout: 6))
+        editReport.click()
+        let editor = app.textFields.matching(identifier: "reportField-name").firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        editor.click()
+        editor.typeKey("a", modifierFlags: .command)
+        editor.typeText("Lin")
+        app.buttons["saveReportEdits"].click()
+        let switcher = app.segmentedControls["reportMode"]
+        XCTAssertTrue(switcher.waitForExistence(timeout: 5))
+        switcher.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5)).click()
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "compareRecords").firstMatch.waitForExistence(timeout: 5))
+        capture("表格对比", app)
+        editReport.click()
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        XCTAssertEqual(editor.value as? String, "Lin")
+        editor.click()
+        editor.typeKey("a", modifierFlags: .command)
+        editor.typeText("Discard")
+        app.buttons["cancelReportEdits"].click()
+        switcher.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).click()
         app.buttons["reportTemplate"].click()
         XCTAssertTrue(app.buttons["恢复默认模板"].waitForExistence(timeout: 5))
         capture("Mac 报告模板", app)
@@ -53,6 +81,34 @@ final class MacFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["Reviewed"].waitForExistence(timeout: 12))
         app.buttons["Reviewed"].click()
         XCTAssertTrue(app.buttons["editRecord"].exists)
+        app.buttons["editReport"].click()
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        XCTAssertEqual(editor.value as? String, "Lin")
+        app.buttons["cancelReportEdits"].click()
+    }
+
+    private func addText(_ title: String, text: String, in app: XCUIApplication) {
+        app.buttons["importText"].click()
+        let name = app.textFields["textImportTitle"]
+        XCTAssertTrue(name.waitForExistence(timeout: 6))
+        let add = app.buttons["confirmTextImport"]
+        XCTAssertFalse(add.isEnabled)
+        name.click()
+        paste(title, into: name)
+        let body = app.textViews["textImportBody"]
+        XCTAssertTrue(body.waitForExistence(timeout: 5))
+        body.click()
+        paste(text, into: body)
+        XCTAssertTrue(add.isEnabled)
+        add.click()
+        let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: add)
+        wait(for: [closed], timeout: 5)
+    }
+
+    private func paste(_ text: String, into field: XCUIElement) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        field.typeKey("v", modifierFlags: .command)
     }
 
     private func capture(_ name: String, _ app: XCUIApplication) {

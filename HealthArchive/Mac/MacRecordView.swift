@@ -15,11 +15,13 @@ final class MacRecordDraft: ObservableObject {
     let recordID: UUID
     let editing: Bool
     private let directory: URL?
+    private let reportOverrides: [String: String]?
     private var imports: [ArchiveAttachment] = []
     private var task: Task<Void, Never>?
 
     init(record: HealthRecord?, department: Department?, directory: URL? = nil) {
         self.directory = directory
+        reportOverrides = record?.reportOverrides
         recordID = record?.id ?? UUID()
         editing = record != nil
         title = record?.title ?? ""
@@ -47,11 +49,7 @@ final class MacRecordDraft: ObservableObject {
                         try? DocumentService.remove(item, in: directory)
                         break
                     }
-                    imports.append(item)
-                    attachments.append(item)
-                    if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        title = url.deletingPathExtension().lastPathComponent
-                    }
+                    stage(item)
                 } catch {
                     if !Task.isCancelled { failures.append("\(url.lastPathComponent)　\(error.localizedDescription)") }
                 }
@@ -62,6 +60,47 @@ final class MacRecordDraft: ObservableObject {
         }
     }
 
+    private func stage(_ item: ArchiveAttachment) {
+        imports.append(item)
+        attachments.append(item)
+        if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            title = (item.originalName as NSString).deletingPathExtension
+        }
+    }
+
+    /// Keep an immutable UTF-8 original, just as for a text file chosen in Finder.
+    func addText(_ text: String, named name: String) throws {
+        guard task == nil else { throw CocoaError(.fileWriteUnknown) }
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+
+        let invalid = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/:\\"))
+        var stem = name.components(separatedBy: invalid).joined(separator: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if stem.lowercased().hasSuffix(".txt") { stem.removeLast(4) }
+        stem = stem.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
+        if stem.isEmpty { stem = "文本报告 \(attachments.count + 1)" }
+        var filename = ""
+        for character in stem {
+            guard filename.utf8.count + String(character).utf8.count <= 240 else { break }
+            filename.append(character)
+        }
+        if filename.isEmpty { filename = "文本报告" }
+
+        let id = UUID()
+        let item = ArchiveAttachment(id: id, originalName: filename + ".txt",
+                                     storedName: id.uuidString + ".txt", text: body)
+        let destination = try ArchivePaths.fileURL(for: item.storedName, in: directory)
+        do {
+            try Data(text.utf8).write(to: destination, options: ArchivePaths.writeOptions)
+            try FileManager.default.setAttributes(ArchivePaths.fileAttributes, ofItemAtPath: destination.path)
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            throw error
+        }
+        stage(item)
+    }
+
     func waitForImports() async { await task?.value }
 
     func save(in store: ArchiveStore) -> HealthRecord? {
@@ -69,7 +108,7 @@ final class MacRecordDraft: ObservableObject {
         let value = HealthRecord(id: recordID, title: title.trimmingCharacters(in: .whitespacesAndNewlines),
                                  date: date, department: department,
                                  notes: notes.trimmingCharacters(in: .whitespacesAndNewlines),
-                                 attachments: attachments)
+                                 attachments: attachments, reportOverrides: reportOverrides)
         do {
             try store.saveRecord(value)
             let saved = Set(attachments.map(\.id))
@@ -93,6 +132,7 @@ struct MacRecordEditor: View {
     @ObservedObject var store: ArchiveStore
     @Environment(\.dismiss) private var dismiss
     @StateObject private var draft: MacRecordDraft
+    @State private var showingTextImport = false
     let onSave: (HealthRecord) -> Void
 
     init(store: ArchiveStore, record: HealthRecord?, department: Department?, onSave: @escaping (HealthRecord) -> Void) {
@@ -144,11 +184,20 @@ struct MacRecordEditor: View {
                     HStack {
                         Text("关联文档").font(.headline)
                         Spacer()
-                        Button { pickFiles() } label: {
-                            Label("导入图片、PDF 或文本", systemImage: "doc.badge.plus")
+                        Button {
+                            let urls = MacReportFiles.pick(types: [.image, .pdf])
+                            draft.add(urls)
+                        } label: {
+                            Label("导入图片", systemImage: "photo")
                         }
-                        .disabled(draft.status != nil)
+                        .help("选择一张或多张图片，也可选择 PDF 文件")
+                        .accessibilityIdentifier("importImages")
+                        Button { showingTextImport = true } label: {
+                            Label("导入文本", systemImage: "text.alignleft")
+                        }
+                        .accessibilityIdentifier("importText")
                     }
+                    .disabled(draft.status != nil)
                     if let progress = draft.status {
                         HStack {
                             ProgressView().controlSize(.small)
@@ -167,19 +216,91 @@ struct MacRecordEditor: View {
         }
         .frame(width: 640, height: 500)
         .interactiveDismissDisabled()
+        .sheet(isPresented: $showingTextImport) {
+            MacTextImportSheet(draft: draft)
+        }
         .onDisappear { draft.discard() }
         .alert("无法完成操作", isPresented: Binding(get: { draft.errorMessage != nil }, set: { if !$0 { draft.errorMessage = nil } })) {
             Button("好") { draft.errorMessage = nil }
         } message: { Text(draft.errorMessage ?? "") }
     }
+}
 
-    private func pickFiles() {
+@MainActor
+private enum MacReportFiles {
+    static func pick(types: [UTType]) -> [URL] {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = DocumentService.supportedTypes
+        panel.allowedContentTypes = types
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         panel.prompt = "导入"
-        if panel.runModal() == .OK { draft.add(panel.urls) }
+        return panel.runModal() == .OK ? panel.urls : []
+    }
+}
+
+private struct MacTextImportSheet: View {
+    @ObservedObject var draft: MacRecordDraft
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focused: Bool
+    @State private var name = ""
+    @State private var text = ""
+    @State private var errorMessage: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Label("导入文本", systemImage: "text.alignleft").font(.title2.weight(.semibold))
+                Spacer()
+                Button("从文件导入…") {
+                    let urls = MacReportFiles.pick(types: [.plainText])
+                    guard !urls.isEmpty else { return }
+                    draft.add(urls)
+                    dismiss()
+                }
+                .disabled(!name.isEmpty || !text.isEmpty)
+                .help("输入框为空时可从磁盘选择一个或多个文本文件")
+                .accessibilityIdentifier("importTextFiles")
+            }
+            TextField("报告名称（选填）", text: $name)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityIdentifier("textImportTitle")
+            VStack(alignment: .leading, spacing: 8) {
+                Text("粘贴或输入报告内容").font(.headline)
+                TextEditor(text: $text)
+                    .focused($focused)
+                    .font(.body)
+                    .lineSpacing(4)
+                    .frame(minHeight: 200)
+                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.secondary.opacity(0.28)))
+                    .accessibilityLabel("报告内容")
+                    .accessibilityIdentifier("textImportBody")
+            }
+            if let errorMessage {
+                Text(errorMessage).font(.callout).foregroundStyle(.red)
+            }
+            HStack {
+                Spacer()
+                Button("取消") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("cancelTextImport")
+                Button("添加文本") {
+                    do {
+                        try draft.addText(text, named: name)
+                        dismiss()
+                    } catch {
+                        errorMessage = error.localizedDescription
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.return, modifiers: .command)
+                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .accessibilityIdentifier("confirmTextImport")
+            }
+        }
+        .padding(22)
+        .frame(width: 550, height: 420)
+        .interactiveDismissDisabled()
+        .onAppear { focused = true }
     }
 }
 
@@ -225,9 +346,12 @@ struct MacRecordDetail: View {
     @ObservedObject var store: ArchiveStore
     let record: HealthRecord
     let edit: () -> Void
+    var editingChanged: (Bool) -> Void = { _ in }
     @State private var previewURL: URL?
     @State private var errorMessage: String?
     @State private var showsTemplate = false
+    @State private var editingReport = false
+    @State private var originalsExpanded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -235,46 +359,54 @@ struct MacRecordDetail: View {
                 Label(record.department.title, systemImage: "folder")
                     .foregroundStyle(MacTheme.accent).lineLimit(1)
                 Spacer()
-                Button("编辑", action: edit).accessibilityIdentifier("editRecord")
+                Button("编辑档案", action: edit).accessibilityIdentifier("editRecord")
                 Button { exportReport() } label: {
                     Label("导出文字", systemImage: "square.and.arrow.up")
                 }
+                .help("按模板导出当前档案的全部报告")
                 .accessibilityIdentifier("exportReport")
             }
-            .padding(.horizontal, 26).padding(.vertical, 19)
+            .disabled(editingReport)
+            .padding(.horizontal, 24).padding(.vertical, 17)
             Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    Text(record.title)
-                        .font(.largeTitle.weight(.semibold))
-                        .textSelection(.enabled)
-                        .accessibilityIdentifier("detailTitle")
-                    Text(record.date, format: .dateTime.year().month().day())
-                        .foregroundStyle(.secondary)
-                    if !record.notes.isEmpty {
-                        Text(record.notes).textSelection(.enabled)
-                    }
-                    if !record.attachments.isEmpty {
-                        Divider()
-                        Text("原始文档").font(.headline)
-                        ForEach(record.attachments) { attachment in
-                            document(attachment)
+            GeometryReader { bounds in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        VStack(alignment: .leading, spacing: 7) {
+                            Text(verbatim: record.title)
+                                .font(.system(size: 28, weight: .medium, design: .serif))
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                                .accessibilityIdentifier("detailTitle")
+                            HStack(spacing: 14) {
+                                Text(record.date, format: .dateTime.year().month().day())
+                                if !record.attachments.isEmpty {
+                                    Label("\(record.attachments.count) 份报告", systemImage: "paperclip")
+                                }
+                            }
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                        }
+                        MacReportPane(store: store, record: record, editing: $editingReport,
+                                      showsTemplate: $showsTemplate, width: max(0, bounds.size.width - 48))
+                        if !record.attachments.isEmpty {
+                            Divider()
+                            DisclosureGroup("原始文档", isExpanded: $originalsExpanded) {
+                                VStack(alignment: .leading, spacing: 16) {
+                                    ForEach(record.attachments) { attachment in document(attachment) }
+                                }
+                                .padding(.vertical, 10)
+                            }
+                            .disabled(editingReport)
                         }
                     }
-                    Divider()
-                    HStack {
-                        Text("报告预览").font(.title3.weight(.semibold))
-                        Spacer()
-                        Button("调整模板") { showsTemplate = true }
-                            .buttonStyle(.link)
-                    }
-                    FormattedReportView(record: record, profile: store.profile)
-                        .accessibilityIdentifier("formattedReport")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(24)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(26)
             }
         }
+        .onChange(of: editingReport) { editingChanged($0) }
+        .onDisappear { if editingReport { editingChanged(false) } }
         .quickLookPreview($previewURL)
         .sheet(isPresented: $showsTemplate) { ReportTemplateEditor() }
         .alert("文档操作失败", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {

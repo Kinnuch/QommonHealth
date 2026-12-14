@@ -37,6 +37,7 @@ struct RecordEditorView: View {
     @Environment(\.dismiss) private var dismiss
     private let recordID: UUID
     private let isEditing: Bool
+    private let reportOverrides: [String: String]?
 
     @State private var title: String
     @State private var date: Date
@@ -54,6 +55,7 @@ struct RecordEditorView: View {
         self.store = store
         recordID = record?.id ?? UUID()
         isEditing = record != nil
+        reportOverrides = record?.reportOverrides
         _title = State(initialValue: record?.title ?? "")
         _date = State(initialValue: record?.date ?? Date())
         _department = State(initialValue: record?.department)
@@ -267,7 +269,8 @@ struct RecordEditorView: View {
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanTitle.isEmpty, let department, importTask == nil else { return }
         let record = HealthRecord(id: recordID, title: cleanTitle, date: date, department: department,
-                                  notes: notes.trimmingCharacters(in: .whitespacesAndNewlines), attachments: attachments)
+                                  notes: notes.trimmingCharacters(in: .whitespacesAndNewlines), attachments: attachments,
+                                  reportOverrides: reportOverrides)
         do {
             try store.saveRecord(record)
             let savedIDs = Set(attachments.map(\.id))

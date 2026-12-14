@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 
-/// Only the layout is persisted. Existing reports and newly imported reports use the same layout.
+/// The template is shared. Each report keeps its own edits in the archive.
 struct ReportTemplate: Codable, Equatable {
     enum Kind: String, CaseIterable, Codable {
         case name, department, findings, date, title, notes, source
@@ -56,23 +56,60 @@ struct ReportTemplate: Codable, Equatable {
         fields.swapAt(index, index + offset)
     }
 
+    var visibleFields: [Field] { fields.filter(\.visible) }
+
+    private func automaticValues(record: HealthRecord, profile: ArchiveProfile?,
+                                 attachment: ArchiveAttachment?) -> [Kind: String] {
+        let report = ReportText(attachment?.text ?? "")
+        let dateStyle = Date.FormatStyle(date: .long, time: .omitted).locale(Locale(identifier: "zh_CN"))
+        return [
+            .name: report.name ?? profile?.name ?? "",
+            .department: report.department ?? record.department.title,
+            .findings: report.findings,
+            .date: record.date.formatted(dateStyle),
+            .title: record.title,
+            .notes: record.notes,
+            .source: attachment?.originalName ?? ""
+        ]
+    }
+
+    func values(record: HealthRecord, profile: ArchiveProfile?,
+                attachment: ArchiveAttachment? = nil) -> [Kind: String] {
+        var result = automaticValues(record: record, profile: profile, attachment: attachment)
+        let overrides = attachment == nil ? record.reportOverrides : attachment?.reportOverrides
+        for (key, value) in overrides ?? [:] {
+            if let kind = Kind(rawValue: key) { result[kind] = value }
+        }
+        return result
+    }
+
+    /// Save only intentional differences. An empty string explicitly clears a field.
+    func apply(_ editedValues: [Kind: String], to record: inout HealthRecord,
+               profile: ArchiveProfile?, attachmentID: UUID? = nil) throws {
+        let index = record.attachments.firstIndex { $0.id == attachmentID }
+        guard index != nil || (attachmentID == nil && record.attachments.isEmpty) else {
+            throw ArchiveError.changedReport
+        }
+        let document = index.map { record.attachments[$0] }
+        let source = automaticValues(record: record, profile: profile, attachment: document)
+        let existing = document == nil ? record.reportOverrides : document?.reportOverrides
+        var overrides = existing ?? [:]
+        for (kind, value) in editedValues {
+            overrides[kind.rawValue] = value == source[kind] ? nil : value
+        }
+        if let index {
+            record.attachments[index].reportOverrides = overrides.isEmpty ? nil : overrides
+        } else {
+            record.reportOverrides = overrides.isEmpty ? nil : overrides
+        }
+    }
+
     func render(record: HealthRecord, profile: ArchiveProfile?, attachment: ArchiveAttachment? = nil) -> String {
-        let date = record.date.formatted(Date.FormatStyle(date: .long, time: .omitted).locale(Locale(identifier: "zh_CN")))
         func format(_ document: ArchiveAttachment?) -> String {
-            let report = ReportText(document?.text ?? "")
+            let contents = values(record: record, profile: profile, attachment: document)
             var lines: [String] = []
-            for field in fields where field.visible {
-                let value: String
-                switch field.id {
-                case .name: value = report.name ?? profile?.name ?? ""
-                case .department: value = report.department ?? record.department.title
-                case .findings: value = report.findings
-                case .date: value = date
-                case .title: value = record.title
-                case .notes: value = record.notes
-                case .source: value = document?.originalName ?? ""
-                }
-                guard !value.isEmpty else { continue }
+            for field in visibleFields {
+                guard let value = contents[field.id], !value.isEmpty else { continue }
                 let separator = field.id == .findings || value.contains("\n") ? "\n" : "　"
                 lines.append(field.heading + separator + value)
             }

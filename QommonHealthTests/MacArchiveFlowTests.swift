@@ -165,5 +165,102 @@ final class MacArchiveFlowTests: XCTestCase {
         let folder = try ArchivePaths.attachmentsDirectory(in: directory)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [old.storedName])
     }
+
+    @MainActor
+    func testTypedTextKeepsUnicodeAndOriginalAfterEditing() async throws {
+        let folder = try temporaryDirectory()
+        let store = try makeStore(at: folder)
+        let draft = MacRecordDraft(record: nil, department: .breastSurgery, directory: folder)
+        let text = "姓名：王清\n科室：乳腺科\n\n检查内容：第一行\n第二行（左右）\n"
+        XCTAssertThrowsError(try draft.addText(" \n\t", named: "空白"))
+        XCTAssertTrue(draft.attachments.isEmpty)
+        try draft.addText(text, named: "12/14 检查.TXT")
+        let item = try XCTUnwrap(draft.attachments.first)
+        let url = try DocumentService.originalURL(for: item, in: folder)
+        XCTAssertEqual(draft.title, "12-14 检查")
+        XCTAssertEqual(item.originalName, "12-14 检查.txt")
+        XCTAssertEqual(try Data(contentsOf: url), Data(text.utf8))
+        XCTAssertEqual(item.text, text.trimmingCharacters(in: .whitespacesAndNewlines))
+        draft.attachments[0].text = "手工更正"
+        let saved = try XCTUnwrap(draft.save(in: store))
+        let reopened = ArchiveStore(directory: folder)
+        XCTAssertEqual(reopened.records.first, saved)
+        XCTAssertEqual(reopened.records.first?.attachments.first?.text, "手工更正")
+        let output = folder.appendingPathComponent("导出.txt")
+        try MacExport.saveOriginal(item, to: output, directory: folder)
+        XCTAssertEqual(try Data(contentsOf: output), Data(text.utf8))
+    }
+
+    @MainActor
+    func testDiscardAndFailedManualTextImportLeaveNoNewAttachments() async throws {
+        let folder = try temporaryDirectory()
+        let draft = MacRecordDraft(record: nil, department: .generalMedicine, directory: folder)
+        draft.title = "本次就诊"
+        try draft.addText("第一份", named: "")
+        try draft.addText("第二份", named: "")
+        XCTAssertEqual(draft.title, "本次就诊")
+        XCTAssertEqual(draft.attachments.map(\.originalName), ["文本报告 1.txt", "文本报告 2.txt"])
+        let saved = draft.attachments
+        draft.discard()
+        for item in saved {
+            XCTAssertThrowsError(try DocumentService.originalURL(for: item, in: folder))
+        }
+        let blocked = folder.appendingPathComponent("非目录")
+        try Data("文件".utf8).write(to: blocked)
+        let broken = MacRecordDraft(record: nil, department: nil, directory: blocked)
+        XCTAssertThrowsError(try broken.addText("内容", named: "报告"))
+        XCTAssertTrue(broken.attachments.isEmpty)
+        XCTAssertTrue(broken.title.isEmpty)
+        XCTAssertEqual(try Data(contentsOf: blocked), Data("文件".utf8))
+    }
+
+    @MainActor
+    func testEditingTitlePreservesReportFieldOverrides() async throws {
+        let folder = try temporaryDirectory()
+        let store = try makeStore(at: folder)
+        var record = HealthRecord(title: "初诊", date: Date(), department: .generalMedicine)
+        record.reportOverrides = ["findings": "手动填写的检查内容"]
+        try store.saveRecord(record)
+        let draft = MacRecordDraft(record: record, department: record.department, directory: folder)
+        draft.title = "更新标题"
+        let saved = try XCTUnwrap(draft.save(in: store))
+        XCTAssertEqual(saved.reportOverrides, record.reportOverrides)
+        XCTAssertEqual(ArchiveStore(directory: folder).records.first?.reportOverrides, record.reportOverrides)
+    }
+
+    @MainActor
+    func testComparingAndEditingReportsKeepsEveryOriginalAndRecordIndependent() async throws {
+        let folder = try temporaryDirectory()
+        let store = try makeStore(at: folder)
+        let draft = MacRecordDraft(record: nil, department: .breastSurgery, directory: folder)
+        try draft.addText("姓名：林青\n检查内容：初次记录", named: "检查")
+        try draft.addText("检查内容：复查记录", named: "检查")
+        let first = try XCTUnwrap(draft.save(in: store))
+        let second = HealthRecord(title: "另一份档案", date: Date(), department: .physicalExam)
+        try store.saveRecord(second)
+        let template = ReportTemplate()
+        let columns = MacReportColumn.make(records: [first, second], profile: store.profile, template: template)
+        XCTAssertEqual(columns.count, 3)
+        XCTAssertEqual(Set(columns.map(\.id)).count, 3)
+        XCTAssertEqual(columns.first?.values[.name], "林青")
+        guard columns.count == 3 else { return }
+        var edits = MacReportEdits()
+        edits.set("更新姓名", for: .name, in: columns[0])
+        edits.set("更新检查内容", for: .findings, in: columns[1])
+        edits.set("跨档案校正", for: .notes, in: columns[2])
+        XCTAssertEqual(edits.value(.name, in: columns[1]), "林安")
+        try edits.save(to: store, template: template)
+        let reopened = ArchiveStore(directory: folder)
+        let a = try XCTUnwrap(reopened.records.first { $0.id == first.id })
+        let b = try XCTUnwrap(reopened.records.first { $0.id == second.id })
+        let reports = MacReportColumn.make(records: [a, b], profile: reopened.profile, template: template)
+        XCTAssertEqual(reports.map(\.id), columns.map(\.id))
+        XCTAssertEqual(reports[0].values[.name], "更新姓名")
+        XCTAssertEqual(reports[1].values[.findings], "更新检查内容")
+        XCTAssertEqual(reports[2].values[.notes], "跨档案校正")
+        XCTAssertEqual(a.attachments.map(\.text), first.attachments.map(\.text))
+        XCTAssertTrue(template.render(record: a, profile: reopened.profile).contains("更新检查内容"))
+        XCTAssertEqual(MacReportColumn.make(records: [], profile: nil, template: template).count, 0)
+    }
 }
 #endif

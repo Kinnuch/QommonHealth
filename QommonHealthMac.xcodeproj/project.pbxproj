@@ -4,6 +4,8 @@
 	classes = {};
 	objectVersion = 56;
 	objects = {
+		00000000000000000000006D = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Mac/MacReportView.swift"; sourceTree = "<group>"; };
+		00000000000000000000006E = { isa = PBXBuildFile; fileRef = 00000000000000000000006D; };
 		00000000000000000000006C = { isa = PBXShellScriptBuildPhase; alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); inputPaths = (); name = "Embed updates and Mac icon"; outputPaths = (); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/bash; shellScript = "set -euo pipefail\nbash \"$SRCROOT/scripts/embed-sparkle.sh\"\nbash \"$SRCROOT/scripts/mac-icon.sh\"\n"; };
 		00000000000000000000006A = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MacArchiveFlowTests.swift"; sourceTree = "<group>"; };
 		00000000000000000000006B = { isa = PBXBuildFile; fileRef = 00000000000000000000006A; };
@@ -46,10 +48,10 @@
 		000000000000000000000015 = { isa = PBXFileReference; explicitFileType = "wrapper.application"; includeInIndex = 0; path = "QommonHealth.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		000000000000000000000016 = { isa = PBXFileReference; explicitFileType = "wrapper.cfbundle"; includeInIndex = 0; path = "QommonHealthTests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
 		00000000000000000000001A = { isa = PBXGroup; children = (000000000000000000000017, 000000000000000000000018, 000000000000000000000019, AAAAAAAAAAAAAAAAAAAAAAA3,);  sourceTree = "<group>"; };
-		000000000000000000000017 = { isa = PBXGroup; children = (000000000000000000000064, 000000000000000000000001, 000000000000000000000003, 000000000000000000000005, 000000000000000000000007, 000000000000000000000009, 00000000000000000000000B, 00000000000000000000000D, 000000000000000000000013,); path = "HealthArchive"; sourceTree = "<group>"; };
+		000000000000000000000017 = { isa = PBXGroup; children = (00000000000000000000006D, 000000000000000000000064, 000000000000000000000001, 000000000000000000000003, 000000000000000000000005, 000000000000000000000007, 000000000000000000000009, 00000000000000000000000B, 00000000000000000000000D, 000000000000000000000013,); path = "HealthArchive"; sourceTree = "<group>"; };
 		000000000000000000000018 = { isa = PBXGroup; children = (00000000000000000000006A, 000000000000000000000068, 000000000000000000000066, 00000000000000000000000F, 000000000000000000000011,); path = "QommonHealthTests"; sourceTree = "<group>"; };
 		000000000000000000000019 = { isa = PBXGroup; children = (000000000000000000000015, 000000000000000000000016, AAAAAAAAAAAAAAAAAAAAAAA2,); name = Products; sourceTree = "<group>"; };
-		00000000000000000000001B = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (000000000000000000000065, 000000000000000000000002, 000000000000000000000004, 000000000000000000000006, 000000000000000000000008, 00000000000000000000000A, ); runOnlyForDeploymentPostprocessing = 0; };
+		00000000000000000000001B = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (00000000000000000000006E, 000000000000000000000065, 000000000000000000000002, 000000000000000000000004, 000000000000000000000006, 000000000000000000000008, 00000000000000000000000A, ); runOnlyForDeploymentPostprocessing = 0; };
 		00000000000000000000001C = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		00000000000000000000001D = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		00000000000000000000001E = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (00000000000000000000006B, 000000000000000000000069, 000000000000000000000067, 000000000000000000000010, 000000000000000000000012,); runOnlyForDeploymentPostprocessing = 0; };
@@ -97,8 +99,8 @@
 				OTHER_LDFLAGS = "$(inherited) -framework Sparkle";
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				CODE_SIGN_ENTITLEMENTS = "HealthArchive/QommonHealth-Mac.entitlements";
-				MARKETING_VERSION = "1.1.0";
-				CURRENT_PROJECT_VERSION = "2";
+				MARKETING_VERSION = "1.2.0";
+				CURRENT_PROJECT_VERSION = "3";
 				CODE_SIGN_STYLE = "Manual";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
 			}; name = Debug; };
@@ -109,8 +111,8 @@
 				OTHER_LDFLAGS = "$(inherited) -framework Sparkle";
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				CODE_SIGN_ENTITLEMENTS = "HealthArchive/QommonHealth-Mac.entitlements";
-				MARKETING_VERSION = "1.1.0";
-				CURRENT_PROJECT_VERSION = "2";
+				MARKETING_VERSION = "1.2.0";
+				CURRENT_PROJECT_VERSION = "3";
 				CODE_SIGN_STYLE = "Manual";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
 			}; name = Release; };
