@@ -46,7 +46,14 @@ jobs:
             parents=(-p FETCH_HEAD)
           fi
           blob=$(git hash-object -w "$RUNNER_TEMP/validated/$name")
-          tree=$(printf '100644 blob %s\t%s\n' "$blob" "$name" | git mktree)
+          # Small, separately verifiable chunks let the offline signing host resume slow transfers.
+          mkdir -p "$RUNNER_TEMP/parts"
+          split -b 131072 -d "$RUNNER_TEMP/validated/$name" "$RUNNER_TEMP/parts/part-"
+          for part in "$RUNNER_TEMP"/parts/part-*; do
+            printf '100644 blob %s\t%s\n' "$(git hash-object -w "$part")" "$(basename "$part")"
+          done > "$RUNNER_TEMP/entries"
+          parts=$(git mktree < "$RUNNER_TEMP/entries")
+          tree=$(printf '100644 blob %s\t%s\n040000 tree %s\tparts\n' "$blob" "$name" "$parts" | git mktree)
           rev=$(git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit-tree "$tree" "${parents[@]}" -m "Mirror $name [skip ci]")
           git push origin "$rev:refs/heads/$branch"
           echo "::notice::Mirror $rev: $(sha256sum "$RUNNER_TEMP/validated/$name" | cut -d' ' -f1)"
