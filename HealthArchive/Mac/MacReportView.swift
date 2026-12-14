@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct MacReportColumn: Identifiable {
     typealias ID = ReportKey
@@ -115,34 +114,51 @@ struct MacReportEdits {
     }
 }
 
-/// Drags contain no report contents and can only be dropped within this application.
+/// All drag hit testing stays inside one report area. No private data goes on the pasteboard.
+final class ReportDragState<ID: Hashable>: ObservableObject {
+    var frames: [ID: CGRect] = [:]
+    @Published var target: ID?
+
+    func hit(at point: CGPoint) -> ID? {
+        frames.first { $0.value.contains(point) }?.key
+    }
+}
+
 struct ReportReorderHandle<ID: Hashable, Content: View>: View {
     let id: ID
-    @Binding var dragged: ID?
+    @ObservedObject var drag: ReportDragState<ID>
     let move: (ID, ID) -> Void
     @ViewBuilder let content: () -> Content
-    @State private var targeted = false
+    @GestureState private var active = false
 
     var body: some View {
         content()
             .contentShape(Rectangle())
-            .background(targeted ? MacTheme.accent.opacity(0.17) : Color.clear)
-            .onDrag {
-                dragged = id
-                let provider = NSItemProvider()
-                provider.registerDataRepresentation(forTypeIdentifier: "io.github.kinnuch.QommonHealth.report-order",
-                                                    visibility: .ownProcess) { completion in
-                    completion(Data([1]), nil)
-                    return nil
-                }
-                return provider
-            }
-            .onDrop(of: ["io.github.kinnuch.QommonHealth.report-order"], isTargeted: $targeted) { _ in
-                defer { dragged = nil }
-                guard let source = dragged, source != id else { return false }
-                move(source, id)
-                return true
-            }
+            .background(drag.target == id ? MacTheme.accent.opacity(0.18) : Color.clear)
+            .background(GeometryReader { proxy in
+                let bounds = proxy.frame(in: .global)
+                Color.clear
+                    .onAppear { drag.frames[id] = bounds }
+                    .onChange(of: bounds) { drag.frames[id] = $0 }
+                    .onDisappear { drag.frames[id] = nil }
+            })
+            .opacity(active ? 0.55 : 1)
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 4, coordinateSpace: .global)
+                    .updating($active) { _, active, _ in active = true }
+                    .onChanged { gesture in
+                        let hit = drag.hit(at: gesture.location)
+                        let next = hit == id ? nil : hit
+                        if next != drag.target { drag.target = next }
+                    }
+                    .onEnded { gesture in
+                        drag.target = nil
+                        if let hit = drag.hit(at: gesture.location), hit != id {
+                            move(id, hit)
+                        }
+                    }
+            )
+            .onChange(of: active) { if !$0 { drag.target = nil } }
     }
 }
 
@@ -157,7 +173,7 @@ struct MacReportPane: View {
     @Binding var showsTemplate: Bool
     let width: CGFloat
     let formatting: ReportFormatting
-    @State private var dragging: ReportKey?
+    @StateObject private var drag = ReportDragState<ReportKey>()
     @State private var editedLabels: [ReportTemplate.Kind: String] = [:]
     @AppStorage("QommonHealth.comparisonCorner") private var corner = "报告"
     @State private var editedCorner = ""
@@ -417,7 +433,7 @@ struct MacReportPane: View {
                         if editing || reports.count < 2 {
                             columnHeader(report, width: cellWidth, draggable: false)
                         } else {
-                            ReportReorderHandle(id: report.id, dragged: $dragging, move: moveColumn) {
+                            ReportReorderHandle(id: report.id, drag: drag, move: moveColumn) {
                                 columnHeader(report, width: cellWidth, draggable: true)
                             }
                             .help("拖动表头调整报告顺序")

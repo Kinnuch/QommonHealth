@@ -162,7 +162,7 @@ struct MacRecordEditor: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var draft: MacRecordDraft
     @State private var showingTextImport = false
-    @State private var dragging: UUID?
+    @StateObject private var drag = ReportDragState<UUID>()
     @StateObject private var formatting = ReportFormatting()
     let onSave: (HealthRecord) -> Void
 
@@ -238,7 +238,7 @@ struct MacRecordEditor: View {
                     }
                     ForEach($draft.attachments) { $attachment in
                         let id = attachment.id
-                        MacDraftAttachment(item: $attachment, draft: draft, dragging: $dragging) {
+                        MacDraftAttachment(item: $attachment, draft: draft, drag: drag) {
                             draft.attachments.removeAll { $0.id == id }
                         }
                     }
@@ -335,7 +335,7 @@ private struct MacTextImportSheet: View {
 private struct MacDraftAttachment: View {
     @Binding var item: ArchiveAttachment
     @ObservedObject var draft: MacRecordDraft
-    @Binding var dragging: UUID?
+    let drag: ReportDragState<UUID>
     let remove: () -> Void
     @StateObject private var formatting = ReportFormatting()
     @State private var expanded = false
@@ -343,7 +343,7 @@ private struct MacDraftAttachment: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                ReportReorderHandle(id: item.id, dragged: $dragging, move: draft.move(_:onto:)) {
+                ReportReorderHandle(id: item.id, drag: drag, move: draft.move(_:onto:)) {
                     HStack(spacing: 8) {
                         Image(systemName: "line.3.horizontal").foregroundStyle(.secondary)
                         Text(verbatim: item.reportHeading ?? item.originalName).lineLimit(1)
