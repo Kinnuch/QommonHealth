@@ -2,6 +2,11 @@ name: Verify installed Mac upgrade
 on:
   workflow_dispatch:
     inputs:
+      runner:
+        description: macOS image
+        type: choice
+        options: [macos-15, macos-15-intel, macos-26]
+        default: macos-15
       source_run:
         description: Successful Mac package run to upgrade from
         required: true
@@ -11,10 +16,10 @@ permissions:
   actions: read
 jobs:
   installed-update:
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 16
     env:
-      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      DEVELOPER_DIR: ${{ inputs.runner == 'macos-26' && '/Applications/Xcode.app/Contents/Developer' || '/Applications/Xcode_16.4.app/Contents/Developer' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -39,7 +44,7 @@ jobs:
           set -euo pipefail
           bash scripts/prepare-sparkle.sh HealthArchive/Mac/Info.plist
           xcodebuild -quiet -project QommonHealthMac.xcodeproj -scheme QommonHealthMac \
-            -destination 'platform=macOS,arch=arm64' -derivedDataPath "$RUNNER_TEMP/build" \
+            -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$RUNNER_TEMP/build" \
             -resultBundlePath "$RUNNER_TEMP/Upgrade.xcresult" -parallel-testing-enabled NO \
             -only-testing:QommonHealthMacUITests/InstalledUpgradeTests \
             SWIFT_ACTIVE_COMPILATION_CONDITIONS="DEBUG UPGRADE_PROBE" \
