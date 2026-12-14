@@ -62,11 +62,17 @@ struct ReportTemplate: Codable, Equatable {
                                  attachment: ArchiveAttachment?) -> [Kind: String] {
         let report = ReportText(attachment?.text ?? "")
         let dateStyle = Date.FormatStyle(date: .long, time: .omitted).locale(Locale(identifier: "zh_CN"))
+        let reportDate: Date?
+        if let attachment {
+            reportDate = ReportOrder.automaticDate(for: attachment)
+        } else {
+            reportDate = ReportOrder.automaticDate(for: record)
+        }
         return [
             .name: report.name ?? profile?.name ?? "",
             .department: report.department ?? record.department.title,
             .findings: report.findings,
-            .date: record.date.formatted(dateStyle),
+            .date: (reportDate ?? record.date).formatted(dateStyle),
             .title: record.title,
             .notes: record.notes,
             .source: attachment?.originalName ?? ""
@@ -108,6 +114,10 @@ struct ReportTemplate: Codable, Equatable {
         func format(_ document: ArchiveAttachment?) -> String {
             let contents = values(record: record, profile: profile, attachment: document)
             var lines: [String] = []
+            let customHeading = document == nil ? record.reportHeading : document?.reportHeading
+            if let heading = customHeading?.trimmingCharacters(in: .whitespacesAndNewlines), !heading.isEmpty {
+                lines.append(heading)
+            }
             for field in visibleFields {
                 guard let value = contents[field.id], !value.isEmpty else { continue }
                 let separator = field.id == .findings || value.contains("\n") ? "\n" : "　"
@@ -117,7 +127,8 @@ struct ReportTemplate: Codable, Equatable {
         }
         if let attachment { return format(attachment) }
         if record.attachments.isEmpty { return format(nil) }
-        return record.attachments.map { format($0) }.joined(separator: "\n\n────────\n\n")
+        return ReportOrder.ordered(record.attachments, manual: record.manualReportOrder == true)
+            .map { format($0) }.joined(separator: "\n\n────────\n\n")
     }
 }
 

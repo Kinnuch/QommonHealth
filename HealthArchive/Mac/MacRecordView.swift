@@ -6,7 +6,10 @@ import UniformTypeIdentifiers
 @MainActor
 final class MacRecordDraft: ObservableObject {
     @Published var title: String
-    @Published var date: Date
+    let date: Date
+    @Published var notesStyles: Data?
+    @Published private(set) var manualReportOrder: Bool?
+    private let original: HealthRecord?
     @Published var department: Department?
     @Published var notes: String
     @Published var attachments: [ArchiveAttachment]
@@ -15,20 +18,21 @@ final class MacRecordDraft: ObservableObject {
     let recordID: UUID
     let editing: Bool
     private let directory: URL?
-    private let reportOverrides: [String: String]?
     private var imports: [ArchiveAttachment] = []
     private var task: Task<Void, Never>?
 
     init(record: HealthRecord?, department: Department?, directory: URL? = nil) {
         self.directory = directory
-        reportOverrides = record?.reportOverrides
+        original = record
+        notesStyles = record?.notesStyles
+        manualReportOrder = record?.manualReportOrder
         recordID = record?.id ?? UUID()
         editing = record != nil
         title = record?.title ?? ""
         date = record?.date ?? Date()
         self.department = record?.department ?? department
         notes = record?.notes ?? ""
-        attachments = record?.attachments ?? []
+        attachments = ReportOrder.ordered(record?.attachments ?? [], manual: record?.manualReportOrder == true)
     }
 
     var canSave: Bool {
@@ -63,13 +67,34 @@ final class MacRecordDraft: ObservableObject {
     private func stage(_ item: ArchiveAttachment) {
         imports.append(item)
         attachments.append(item)
+        attachments = ReportOrder.ordered(attachments, manual: manualReportOrder == true)
         if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             title = (item.originalName as NSString).deletingPathExtension
         }
     }
 
+    func move(_ source: UUID, onto target: UUID) {
+        guard let start = attachments.firstIndex(where: { $0.id == source }),
+              let end = attachments.firstIndex(where: { $0.id == target }), start != end else { return }
+        var reordered = attachments
+        reordered.insert(reordered.remove(at: start), at: end)
+        attachments = reordered
+        manualReportOrder = true
+    }
+
+    func move(_ id: UUID, by offset: Int) {
+        guard let index = attachments.firstIndex(where: { $0.id == id }),
+              attachments.indices.contains(index + offset) else { return }
+        move(id, onto: attachments[index + offset].id)
+    }
+
+    func sortByDate() {
+        manualReportOrder = nil
+        attachments = ReportOrder.ordered(attachments, manual: false)
+    }
+
     /// Keep an immutable UTF-8 original, just as for a text file chosen in Finder.
-    func addText(_ text: String, named name: String) throws {
+    func addText(_ text: String, named name: String, styles: Data? = nil) throws {
         guard task == nil else { throw CocoaError(.fileWriteUnknown) }
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
@@ -89,7 +114,8 @@ final class MacRecordDraft: ObservableObject {
 
         let id = UUID()
         let item = ArchiveAttachment(id: id, originalName: filename + ".txt",
-                                     storedName: id.uuidString + ".txt", text: body)
+                                     storedName: id.uuidString + ".txt", text: body,
+                                     textStyles: ReportTextStyles.slice(styles, from: text, matching: body))
         let destination = try ArchivePaths.fileURL(for: item.storedName, in: directory)
         do {
             try Data(text.utf8).write(to: destination, options: ArchivePaths.writeOptions)
@@ -105,10 +131,13 @@ final class MacRecordDraft: ObservableObject {
 
     func save(in store: ArchiveStore) -> HealthRecord? {
         guard canSave, let department else { return nil }
+        let trimmedNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
         let value = HealthRecord(id: recordID, title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-                                 date: date, department: department,
-                                 notes: notes.trimmingCharacters(in: .whitespacesAndNewlines),
-                                 attachments: attachments, reportOverrides: reportOverrides)
+                                 date: date, department: department, notes: trimmedNotes,
+                                 attachments: ReportOrder.ordered(attachments, manual: manualReportOrder == true),
+                                 reportOverrides: original?.reportOverrides, reportHeading: original?.reportHeading,
+                                 reportStyles: original?.reportStyles, manualReportOrder: manualReportOrder,
+                                 notesStyles: ReportTextStyles.slice(notesStyles, from: notes, matching: trimmedNotes))
         do {
             try store.saveRecord(value)
             let saved = Set(attachments.map(\.id))
@@ -133,6 +162,8 @@ struct MacRecordEditor: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var draft: MacRecordDraft
     @State private var showingTextImport = false
+    @State private var dragging: UUID?
+    @StateObject private var formatting = ReportFormatting()
     let onSave: (HealthRecord) -> Void
 
     init(store: ArchiveStore, record: HealthRecord?, department: Department?, onSave: @escaping (HealthRecord) -> Void) {
@@ -164,25 +195,26 @@ struct MacRecordEditor: View {
                         .textFieldStyle(.roundedBorder)
                         .font(.title3)
                         .accessibilityIdentifier("recordTitle")
-                    HStack(spacing: 24) {
-                        Picker("科室", selection: $draft.department) {
-                            Text("请选择科室").tag(Optional<Department>.none)
-                            ForEach(Department.allCases) { item in Text(item.title).tag(Optional(item)) }
-                        }
-                        .accessibilityIdentifier("recordDepartment")
-                        DatePicker("就诊日期", selection: $draft.date, displayedComponents: .date)
-                            .datePickerStyle(.field)
+                    Picker("科室", selection: $draft.department) {
+                        Text("请选择科室").tag(Optional<Department>.none)
+                        ForEach(Department.allCases) { item in Text(item.title).tag(Optional(item)) }
                     }
+                    .accessibilityIdentifier("recordDepartment")
                     VStack(alignment: .leading, spacing: 8) {
                         Text("备注").font(.headline)
-                        TextEditor(text: $draft.notes)
+                        ReportFormattingBar(formatting: formatting)
+                        RichReportEditor(text: $draft.notes, styles: $draft.notesStyles,
+                                         formatting: formatting, identifier: "recordNotes")
                             .frame(height: 70)
-                            .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.secondary.opacity(0.25)))
-                            .accessibilityIdentifier("recordNotes")
                     }
                     Divider()
                     HStack {
                         Text("关联文档").font(.headline)
+                        if draft.attachments.count > 1 {
+                            Button("按时间排序") { draft.sortByDate() }
+                                .disabled(draft.manualReportOrder != true)
+                                .accessibilityIdentifier("resetBlockOrder")
+                        }
                         Spacer()
                         Button {
                             let urls = MacReportFiles.pick(types: [.image, .pdf])
@@ -205,8 +237,8 @@ struct MacRecordEditor: View {
                         }
                     }
                     ForEach($draft.attachments) { $attachment in
-                        MacDraftAttachment(item: $attachment) {
-                            let id = attachment.id
+                        let id = attachment.id
+                        MacDraftAttachment(item: $attachment, draft: draft, dragging: $dragging) {
                             draft.attachments.removeAll { $0.id == id }
                         }
                     }
@@ -214,7 +246,7 @@ struct MacRecordEditor: View {
                 .padding(22)
             }
         }
-        .frame(width: 640, height: 500)
+        .frame(width: 640, height: 540)
         .interactiveDismissDisabled()
         .sheet(isPresented: $showingTextImport) {
             MacTextImportSheet(draft: draft)
@@ -241,7 +273,8 @@ private enum MacReportFiles {
 private struct MacTextImportSheet: View {
     @ObservedObject var draft: MacRecordDraft
     @Environment(\.dismiss) private var dismiss
-    @FocusState private var focused: Bool
+    @StateObject private var formatting = ReportFormatting()
+    @State private var styles: Data?
     @State private var name = ""
     @State private var text = ""
     @State private var errorMessage: String?
@@ -266,14 +299,10 @@ private struct MacTextImportSheet: View {
                 .accessibilityIdentifier("textImportTitle")
             VStack(alignment: .leading, spacing: 8) {
                 Text("粘贴或输入报告内容").font(.headline)
-                TextEditor(text: $text)
-                    .focused($focused)
-                    .font(.body)
-                    .lineSpacing(4)
-                    .frame(minHeight: 200)
-                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.secondary.opacity(0.28)))
-                    .accessibilityLabel("报告内容")
-                    .accessibilityIdentifier("textImportBody")
+                ReportFormattingBar(formatting: formatting)
+                RichReportEditor(text: $text, styles: $styles, formatting: formatting,
+                                 identifier: "textImportBody")
+                    .frame(minHeight: 180)
             }
             if let errorMessage {
                 Text(errorMessage).font(.callout).foregroundStyle(.red)
@@ -285,7 +314,7 @@ private struct MacTextImportSheet: View {
                     .accessibilityIdentifier("cancelTextImport")
                 Button("添加文本") {
                     do {
-                        try draft.addText(text, named: name)
+                        try draft.addText(text, named: name, styles: styles)
                         dismiss()
                     } catch {
                         errorMessage = error.localizedDescription
@@ -300,20 +329,38 @@ private struct MacTextImportSheet: View {
         .padding(22)
         .frame(width: 550, height: 420)
         .interactiveDismissDisabled()
-        .onAppear { focused = true }
     }
 }
 
 private struct MacDraftAttachment: View {
     @Binding var item: ArchiveAttachment
+    @ObservedObject var draft: MacRecordDraft
+    @Binding var dragging: UUID?
     let remove: () -> Void
+    @StateObject private var formatting = ReportFormatting()
     @State private var expanded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label(item.originalName, systemImage: "doc.text").lineLimit(1)
-                Spacer()
+                ReportReorderHandle(id: item.id, dragged: $dragging, move: draft.move(_:onto:)) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "line.3.horizontal").foregroundStyle(.secondary)
+                        Text(verbatim: item.reportHeading ?? item.originalName).lineLimit(1)
+                            .accessibilityIdentifier("blockHeading")
+                        Spacer(minLength: 0)
+                    }
+                    .frame(minHeight: 28)
+                }
+                .help("拖动以调整文档顺序")
+                if draft.attachments.count > 1 {
+                    Button { draft.move(item.id, by: -1) } label: { Image(systemName: "chevron.up") }
+                        .disabled(draft.attachments.first?.id == item.id)
+                        .accessibilityIdentifier("moveBlockUp").help("上移")
+                    Button { draft.move(item.id, by: 1) } label: { Image(systemName: "chevron.down") }
+                        .disabled(draft.attachments.last?.id == item.id)
+                        .accessibilityIdentifier("moveBlockDown").help("下移")
+                }
                 Button(expanded ? "收起" : (item.text.isEmpty ? "补录文字" : "校正文字")) { expanded.toggle() }
                 Button(role: .destructive, action: remove) {
                     Image(systemName: "minus.circle")
@@ -321,9 +368,10 @@ private struct MacDraftAttachment: View {
                 .help("移除这份文档")
             }
             if expanded {
-                TextEditor(text: $item.text)
+                ReportFormattingBar(formatting: formatting)
+                RichReportEditor(text: $item.text, styles: $item.textStyles, formatting: formatting,
+                                 identifier: "documentText")
                     .frame(height: 140)
-                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.secondary.opacity(0.25)))
             }
             Divider()
         }
@@ -352,6 +400,7 @@ struct MacRecordDetail: View {
     @State private var showsTemplate = false
     @State private var editingReport = false
     @State private var originalsExpanded = false
+    @StateObject private var formatting = ReportFormatting()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -369,6 +418,11 @@ struct MacRecordDetail: View {
             .disabled(editingReport)
             .padding(.horizontal, 24).padding(.vertical, 17)
             Divider()
+            if editingReport {
+                ReportFormattingBar(formatting: formatting)
+                    .padding(.horizontal, 24).padding(.vertical, 8)
+                Divider()
+            }
             GeometryReader { bounds in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
@@ -388,7 +442,8 @@ struct MacRecordDetail: View {
                             .foregroundStyle(.secondary)
                         }
                         MacReportPane(store: store, record: record, editing: $editingReport,
-                                      showsTemplate: $showsTemplate, width: max(0, bounds.size.width - 64))
+                                      showsTemplate: $showsTemplate, width: max(0, bounds.size.width - 64),
+                                      formatting: formatting)
                         if !record.attachments.isEmpty {
                             Divider()
                             DisclosureGroup("原始文档", isExpanded: $originalsExpanded) {
@@ -428,7 +483,7 @@ struct MacRecordDetail: View {
                 Button("导出原件") { exportOriginal(attachment) }
             }
             DisclosureGroup(attachment.text.isEmpty ? "未识别到文字，可编辑补录" : "查看识别文字") {
-                Text(verbatim: attachment.text).textSelection(.enabled)
+                RichReportText(text: attachment.text, styles: attachment.textStyles)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }

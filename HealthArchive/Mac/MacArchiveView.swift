@@ -42,6 +42,8 @@ struct QommonHealthMacApp: App {
                 Button("检查更新…") { updater.checkForUpdates() }
                     .disabled(!updater.canCheckForUpdates)
                 Toggle("自动检查更新", isOn: $updater.automaticallyChecksForUpdates)
+                Button("更新诊断…") { updater.showDiagnostics() }
+                Button("手动下载最新版…") { updater.openDownloadPage() }
                 Divider()
                 Button("报告模板…") { selection.present(.reportTemplate) }
                     .disabled(selection.sheet != nil || selection.editingReport)
@@ -91,10 +93,12 @@ final class MacSelection: ObservableObject {
         return records.filter { record in
             guard department == nil || record.department == department else { return false }
             return keyword.isEmpty || record.title.localizedCaseInsensitiveContains(keyword)
+                || record.reportHeading?.localizedCaseInsensitiveContains(keyword) == true
                 || record.notes.localizedCaseInsensitiveContains(keyword)
                 || record.reportOverrides?.values.contains { $0.localizedCaseInsensitiveContains(keyword) } == true
                 || record.attachments.contains { item in
                     item.originalName.localizedCaseInsensitiveContains(keyword)
+                    || item.reportHeading?.localizedCaseInsensitiveContains(keyword) == true
                     || item.text.localizedCaseInsensitiveContains(keyword)
                     || item.reportOverrides?.values.contains { $0.localizedCaseInsensitiveContains(keyword) } == true
                 }

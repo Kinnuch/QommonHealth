@@ -5,6 +5,43 @@ import XCTest
 @testable import QommonHealth
 
 final class UpdateTests: XCTestCase {
+    @MainActor
+    func testSparkleDelegateSelectorsAreWired() async {
+        let updater = MacUpdater()
+        XCTAssertTrue(updater.responds(to: NSSelectorFromString("feedURLStringForUpdater:")))
+        XCTAssertTrue(updater.responds(to: NSSelectorFromString("updater:didFinishUpdateCycleForUpdateCheck:error:")))
+    }
+
+    func testOnlyTransientTransportErrorsRetryOnce() {
+        let timeout = NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut)
+        let download = NSError(domain: SUSparkleErrorDomain, code: 2001,
+                               userInfo: [NSUnderlyingErrorKey: timeout])
+        XCTAssertTrue(MacUpdateRoute.shouldRetry(download, usingFallback: false))
+        XCTAssertFalse(MacUpdateRoute.shouldRetry(download, usingFallback: true))
+        for code in [1000, 1001, 1003, 1005, 3001, 3002, 4007, 4008, 4012] {
+            let error = NSError(domain: SUSparkleErrorDomain, code: code,
+                                userInfo: [NSUnderlyingErrorKey: timeout])
+            XCTAssertFalse(MacUpdateRoute.shouldRetry(error, usingFallback: false))
+        }
+        for code in [NSURLErrorCancelled, NSURLErrorServerCertificateUntrusted, NSURLErrorSecureConnectionFailed] {
+            let error = NSError(domain: NSURLErrorDomain, code: code)
+            XCTAssertFalse(MacUpdateRoute.shouldRetry(error, usingFallback: false))
+        }
+        let cancelled = NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled)
+        XCTAssertNil(MacUpdateRoute.describe(cancelled, source: "测试"))
+        XCTAssertTrue(MacUpdateRoute.describe(download, source: "测试")?.contains("-1001") == true)
+    }
+
+    func testWritableInstallationAndTranslocatedCopies() {
+        let app = URL(fileURLWithPath: "/Applications/QommonHealth.app")
+        XCTAssertNil(MacUpdateRoute.installationProblem(at: app, readOnly: false))
+        XCTAssertNotNil(MacUpdateRoute.installationProblem(at: app, readOnly: true))
+        let temporary = URL(fileURLWithPath: "/private/var/folders/test/AppTranslocation/UUID/d/QommonHealth.app")
+        XCTAssertNotNil(MacUpdateRoute.installationProblem(at: temporary, readOnly: false))
+        XCTAssertEqual(MacUpdateRoute.fallback,
+                       "https://github.com/Kinnuch/QommonHealth/releases/latest/download/appcast.xml")
+    }
+
     func testSignedUpdateConfiguration() throws {
         let info = try XCTUnwrap(Bundle.main.infoDictionary)
         XCTAssertEqual(info["SUFeedURL"] as? String,

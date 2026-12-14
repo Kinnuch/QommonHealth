@@ -1,36 +1,58 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
-/// A column is one source document, or the record itself when it has no documents.
 struct MacReportColumn: Identifiable {
-    struct ID: Hashable {
-        let record: UUID
-        let attachment: UUID?
-    }
-
+    typealias ID = ReportKey
     let id: ID
     let heading: String
+    let defaultHeading: String
     let context: String
     let values: [ReportTemplate.Kind: String]
+    let styles: [String: Data]
 
     static func make(records: [HealthRecord], profile: ArchiveProfile?, template: ReportTemplate) -> [Self] {
         records.flatMap { record in
             let sources: [ArchiveAttachment?] = record.attachments.isEmpty ? [nil] : record.attachments.map { $0 }
             return sources.map { item in
-                let date = record.date.formatted(Date.FormatStyle(date: .numeric, time: .omitted)
+                let day = item.map { ReportOrder.date(for: $0) } ?? ReportOrder.date(for: record)
+                let date = (day ?? record.date).formatted(Date.FormatStyle(date: .numeric, time: .omitted)
                     .locale(Locale(identifier: "zh_CN")))
-                let name = item.map { ($0.originalName as NSString).deletingPathExtension }
-                let caption = name == nil || name == record.title ? date : record.title + " · " + date
-                return Self(id: ID(record: record.id, attachment: item?.id),
-                            heading: name ?? record.title, context: caption,
-                            values: template.values(record: record, profile: profile, attachment: item))
+                let name = item.map { ($0.originalName as NSString).deletingPathExtension } ?? record.title
+                let heading = (item == nil ? record.reportHeading : item?.reportHeading) ?? name
+                let caption = heading == record.title ? date : record.title + " · " + date
+                let values = template.values(record: record, profile: profile, attachment: item)
+                var styles = (item == nil ? record.reportStyles : item?.reportStyles) ?? [:]
+                if styles["notes"] == nil, values[.notes] == record.notes {
+                    styles["notes"] = record.notesStyles
+                }
+                if let item, let source = item.textStyles, styles["findings"] == nil,
+                   let content = values[.findings], !content.isEmpty {
+                    styles["findings"] = ReportTextStyles.slice(source, from: item.text, matching: content)
+                }
+                return Self(id: ID(recordID: record.id, attachmentID: item?.id),
+                            heading: heading, defaultHeading: name, context: caption,
+                            values: values, styles: styles)
             }
         }
     }
 }
 
+extension ReportTextStyles {
+    // Template extraction can strip labels. Preserve styles only for the exact matching text.
+    static func slice(_ data: Data?, from source: String, matching text: String) -> Data? {
+        guard let data, !text.isEmpty else { return nil }
+        if text == source { return data }
+        let range = (source as NSString).range(of: text, options: .backwards)
+        guard range.location != NSNotFound else { return nil }
+        return encode(attributed(source, styles: data).attributedSubstring(from: range))
+    }
+}
+
 struct MacReportEdits {
     typealias Fields = [ReportTemplate.Kind: String]
-    private var changes: [MacReportColumn.ID: Fields] = [:]
+    private var changes: [ReportKey: Fields] = [:]
+    private var headings: [ReportKey: String] = [:]
+    private var formats: [ReportKey: [String: Data]] = [:]
 
     func value(_ kind: ReportTemplate.Kind, in column: MacReportColumn) -> String {
         changes[column.id]?[kind] ?? column.values[kind] ?? ""
@@ -40,17 +62,87 @@ struct MacReportEdits {
         changes[column.id, default: [:]][kind] = value
     }
 
+    func heading(in column: MacReportColumn) -> String {
+        headings[column.id] ?? column.heading
+    }
+
+    mutating func rename(_ title: String, in column: MacReportColumn) {
+        headings[column.id] = title
+    }
+
+    func style(_ kind: ReportTemplate.Kind, in column: MacReportColumn) -> Data? {
+        let value = formats[column.id]?[kind.rawValue] ?? column.styles[kind.rawValue]
+        return value?.isEmpty == true ? nil : value
+    }
+
+    mutating func setStyle(_ style: Data?, for kind: ReportTemplate.Kind, in column: MacReportColumn) {
+        // Empty data explicitly removes a previously inherited style.
+        formats[column.id, default: [:]][kind.rawValue] = style ?? Data()
+    }
+
     @MainActor
     func save(to store: ArchiveStore, template: ReportTemplate) throws {
         var records: [UUID: HealthRecord] = [:]
-        for (id, fields) in changes {
-            guard var record = records[id.record] ?? store.records.first(where: { $0.id == id.record }) else {
+        let changed = Set(changes.keys).union(headings.keys).union(formats.keys)
+        for id in changed {
+            guard var record = records[id.recordID] ?? store.records.first(where: { $0.id == id.recordID }) else {
                 throw CocoaError(.fileNoSuchFile)
             }
-            try template.apply(fields, to: &record, profile: store.profile, attachmentID: id.attachment)
-            records[id.record] = record
+            try template.apply(changes[id] ?? [:], to: &record, profile: store.profile, attachmentID: id.attachmentID)
+            func update(_ title: inout String?, _ styles: inout [String: Data]?) {
+                if let name = headings[id]?.trimmingCharacters(in: .whitespacesAndNewlines) {
+                    title = name.isEmpty ? nil : name
+                }
+                if let edits = formats[id] {
+                    var fields = styles ?? [:]
+                    for (key, data) in edits { fields[key] = data }
+                    styles = fields
+                }
+            }
+            if let attachmentID = id.attachmentID {
+                guard let index = record.attachments.firstIndex(where: { $0.id == attachmentID }) else {
+                    throw ArchiveError.changedReport
+                }
+                var document = record.attachments[index]
+                update(&document.reportHeading, &document.reportStyles)
+                record.attachments[index] = document
+            } else {
+                update(&record.reportHeading, &record.reportStyles)
+            }
+            records[record.id] = record
         }
         if !records.isEmpty { try store.saveReportEdits(Array(records.values)) }
+    }
+}
+
+/// Drags contain no report contents and can only be dropped within this application.
+struct ReportReorderHandle<ID: Hashable, Content: View>: View {
+    let id: ID
+    @Binding var dragged: ID?
+    let move: (ID, ID) -> Void
+    @ViewBuilder let content: () -> Content
+    @State private var targeted = false
+
+    var body: some View {
+        content()
+            .contentShape(Rectangle())
+            .background(targeted ? MacTheme.accent.opacity(0.17) : Color.clear)
+            .onDrag {
+                dragged = id
+                let provider = NSItemProvider()
+                provider.registerDataRepresentation(forTypeIdentifier: "io.github.kinnuch.QommonHealth.report-order",
+                                                    visibility: .ownProcess) { completion in
+                    completion(Data([1]), nil)
+                    return nil
+                }
+                return provider
+            }
+            .onDrop(of: ["io.github.kinnuch.QommonHealth.report-order"], isTargeted: $targeted) { _ in
+                defer { dragged = nil }
+                guard let source = dragged, source != id else { return false }
+                move(source, id)
+                return true
+            }
     }
 }
 
@@ -64,6 +156,11 @@ struct MacReportPane: View {
     @Binding var editing: Bool
     @Binding var showsTemplate: Bool
     let width: CGFloat
+    let formatting: ReportFormatting
+    @State private var dragging: ReportKey?
+    @State private var editedLabels: [ReportTemplate.Kind: String] = [:]
+    @AppStorage("QommonHealth.comparisonCorner") private var corner = "报告"
+    @State private var editedCorner = ""
     @AppStorage(ReportTemplate.settingsKey) private var savedTemplate = Data()
     @AppStorage("QommonHealth.macReportMode") private var mode = MacReportMode.sequential
     @State private var comparisons: [UUID] = []
@@ -80,7 +177,9 @@ struct MacReportPane: View {
 
     var body: some View {
         let layout = template
-        let reports = MacReportColumn.make(records: displayedRecords, profile: store.profile, template: layout)
+        let columns = MacReportColumn.make(records: displayedRecords, profile: store.profile, template: layout)
+        let byID = Dictionary(uniqueKeysWithValues: columns.map { ($0.id, $0) })
+        let reports = store.reportOrder(for: displayedRecords).compactMap { byID[$0] }
         return VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 10) {
                 Picker("显示方式", selection: $mode) {
@@ -96,7 +195,7 @@ struct MacReportPane: View {
                         .accessibilityIdentifier("cancelReportEdits")
                     Button("保存") {
                         do {
-                            try edits.save(to: store, template: layout)
+                            try saveChanges(layout)
                             endEditing()
                         } catch {
                             saveFailure = error.localizedDescription
@@ -111,30 +210,40 @@ struct MacReportPane: View {
                     }
                     .buttonStyle(.borderless)
                     .help("调整报告模板")
-                    Button { editing = true } label: {
+                    Button {
+                        editedCorner = corner
+                        editing = true
+                    } label: {
                         Label("编辑报告", systemImage: "pencil")
                     }
                     .accessibilityIdentifier("editReport")
                 }
             }
             if mode == .table {
-                if store.records.count > 1 {
-                    HStack {
+                if !editing {
+                    HStack(spacing: 10) {
                         Text("\(reports.count) 份报告").font(.subheadline).foregroundStyle(.secondary)
-                        Spacer()
-                        comparisonMenu.disabled(editing)
+                        Spacer(minLength: 0)
+                        if reports.count > 1 {
+                            Button("按时间排序") {
+                                do { try store.resetReportOrder(for: displayedRecords) }
+                                catch { saveFailure = error.localizedDescription }
+                            }
+                            .disabled(!store.hasManualReportOrder(for: displayedRecords))
+                            .help("按报告日期从早到晚排列，未注明日期的放在最后")
+                            .accessibilityIdentifier("resetColumnOrder")
+                        }
+                        if store.records.count > 1 { comparisonMenu }
                     }
                 }
                 comparisonTable(reports, layout.visibleFields)
             } else {
                 ForEach(reports) { report in
-                    if reports.count > 1 {
-                        if report.id != reports.first?.id {
-                            Divider().padding(.vertical, 5)
-                        }
-                        Text(verbatim: report.heading)
-                            .font(.system(size: 18, weight: .semibold, design: .serif))
-                            .foregroundStyle(MacTheme.accent)
+                    if report.id != reports.first?.id {
+                        Divider().padding(.vertical, 5)
+                    }
+                    if editing || reports.count > 1 || report.heading != report.defaultHeading {
+                        editableHeading(report, compact: false)
                     }
                     sequential(report, fields: layout.visibleFields)
                 }
@@ -150,6 +259,48 @@ struct MacReportPane: View {
     private func endEditing() {
         editing = false
         edits = MacReportEdits()
+        editedLabels.removeAll()
+    }
+
+    private func saveChanges(_ layout: ReportTemplate) throws {
+        var next = layout
+        for index in next.fields.indices {
+            if let text = editedLabels[next.fields[index].id] {
+                next.fields[index].label = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        let encoded = try JSONEncoder().encode(next)
+        try edits.save(to: store, template: layout)
+        if next != layout { savedTemplate = encoded }
+        let label = editedCorner.trimmingCharacters(in: .whitespacesAndNewlines)
+        corner = label.isEmpty ? "报告" : label
+    }
+
+    private func moveColumn(_ source: ReportKey, to target: ReportKey) {
+        var keys = store.reportOrder(for: displayedRecords)
+        guard let from = keys.firstIndex(of: source), let destination = keys.firstIndex(of: target),
+              from != destination else { return }
+        keys.insert(keys.remove(at: from), at: destination)
+        do { try store.saveReportOrder(keys) }
+        catch { saveFailure = error.localizedDescription }
+    }
+
+    @ViewBuilder
+    private func editableHeading(_ report: MacReportColumn, compact: Bool) -> some View {
+        if editing {
+            TextField(report.defaultHeading, text: Binding(
+                get: { edits.heading(in: report) },
+                set: { edits.rename($0, in: report) }
+            ))
+            .textFieldStyle(.roundedBorder)
+            .accessibilityIdentifier("reportColumnTitle")
+        } else {
+            Text(verbatim: report.heading)
+                .font(.system(size: compact ? 16 : 18, weight: .semibold, design: .serif))
+                .foregroundStyle(MacTheme.accent)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("columnTitle")
+        }
     }
 
     private var comparisonMenu: some View {
@@ -232,28 +383,20 @@ struct MacReportPane: View {
                 get: { edits.value(kind, in: report) },
                 set: { edits.set($0, for: kind, in: report) }
             )
-            if kind == .findings || kind == .notes || input.wrappedValue.contains("\n") {
-                TextEditor(text: input)
-                    .font(.system(size: 14)).lineSpacing(4)
-                    .frame(height: kind == .findings ? 124 : 72)
-                    .padding(4)
-                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.secondary.opacity(0.3)))
-                    .accessibilityLabel(field.heading)
-                    .accessibilityIdentifier("reportField-" + kind.rawValue)
-            } else {
-                TextField(field.heading, text: input)
-                    .font(.system(size: 14))
-                    .textFieldStyle(.roundedBorder)
-                    .accessibilityIdentifier("reportField-" + kind.rawValue)
-            }
+            let style = Binding<Data?>(
+                get: { edits.style(kind, in: report) },
+                set: { edits.setStyle($0, for: kind, in: report) }
+            )
+            let height: CGFloat = kind == .findings ? 132 : (kind == .notes ? 78 : 40)
+            RichReportEditor(text: input, styles: style, formatting: formatting,
+                             identifier: "reportField-" + kind.rawValue)
+                .frame(minWidth: 30, maxWidth: .infinity, minHeight: height, maxHeight: height)
+                .accessibilityLabel(field.heading)
         } else {
             let value = report.values[kind] ?? ""
-            Text(verbatim: value.isEmpty ? "—" : value)
-                .font(valueFont(kind, compact: compact))
-                .foregroundStyle(ink(kind, empty: value.isEmpty))
+            RichReportText(text: value.isEmpty ? "—" : value, styles: report.styles[kind.rawValue],
+                           baseFont: valueFont(kind, compact: compact), baseColor: ink(kind, empty: value.isEmpty))
                 .lineSpacing(compact ? 4 : 6)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("reportValue-" + kind.rawValue)
         }
@@ -265,26 +408,25 @@ struct MacReportPane: View {
     }
 
     private func comparisonTable(_ reports: [MacReportColumn], _ fields: [ReportTemplate.Field]) -> some View {
-        let labelWidth: CGFloat = 92
+        let labelWidth: CGFloat = editing ? 110 : 92
         let cellWidth = max(150, floor((width - labelWidth) / CGFloat(max(1, reports.count))))
         return ScrollView(.horizontal, showsIndicators: true) {
             VStack(alignment: .leading, spacing: 0) {
-                tableRow("报告", width: labelWidth, header: true) {
+                tableRow(corner, field: nil, width: labelWidth, header: true) {
                     ForEach(reports) { report in
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(verbatim: report.heading)
-                                .font(.system(size: 16, weight: .medium, design: .serif))
-                                .foregroundStyle(MacTheme.accent)
-                            Text(verbatim: report.context)
-                                .font(.system(size: 11)).foregroundStyle(.secondary)
+                        if editing || reports.count < 2 {
+                            columnHeader(report, width: cellWidth, draggable: false)
+                        } else {
+                            ReportReorderHandle(id: report.id, dragged: $dragging, move: moveColumn) {
+                                columnHeader(report, width: cellWidth, draggable: true)
+                            }
+                            .help("拖动表头调整报告顺序")
                         }
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(10).frame(width: cellWidth, alignment: .leading)
                     }
                 }
                 ForEach(fields) { field in
                     Divider()
-                    tableRow(field.heading, width: labelWidth, header: false) {
+                    tableRow(field.heading, field: field, width: labelWidth, header: false) {
                         ForEach(reports) { report in
                             cell(report, field, compact: true)
                                 .padding(10).frame(width: cellWidth, alignment: .topLeading)
@@ -298,15 +440,48 @@ struct MacReportPane: View {
         .coordinateSpace(name: "reportColumns")
     }
 
+    private func columnHeader(_ report: MacReportColumn, width: CGFloat, draggable: Bool) -> some View {
+        HStack(alignment: .center, spacing: 5) {
+            if draggable {
+                Image(systemName: "line.3.horizontal").font(.caption).foregroundStyle(.secondary)
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                editableHeading(report, compact: true)
+                Text(verbatim: report.context)
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+        }
+        .padding(10).frame(width: width, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func labelCell(_ label: String, field: ReportTemplate.Field?) -> some View {
+        if editing {
+            if let field {
+                TextField(field.id.title, text: Binding(
+                    get: { editedLabels[field.id] ?? field.heading },
+                    set: { editedLabels[field.id] = $0 }
+                ))
+                .help("修改模板中的字段标题，对所有报告生效")
+                .accessibilityIdentifier("rowTitle-" + field.id.rawValue)
+            } else {
+                TextField("报告", text: $editedCorner).accessibilityIdentifier("tableCornerTitle")
+            }
+        } else {
+            Text(verbatim: label)
+                .font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     // Reserve enough height for long, user-defined labels and pin them while the columns scroll.
-    private func tableRow<Content: View>(_ label: String, width: CGFloat, header: Bool,
+    private func tableRow<Content: View>(_ label: String, field: ReportTemplate.Field?, width: CGFloat, header: Bool,
                                         @ViewBuilder content: () -> Content) -> some View {
-        let heading = Text(verbatim: label)
-            .font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
+        let heading = labelCell(label, field: field)
             .padding(10).frame(width: width, alignment: .leading)
         return HStack(alignment: .top, spacing: 0) {
-            heading.hidden()
+            heading.hidden().accessibilityHidden(true)
             content()
         }
         .background(header ? MacTheme.accent.opacity(0.065) : Color.clear)
@@ -314,9 +489,9 @@ struct MacReportPane: View {
             heading
                 .frame(height: geometry.size.height, alignment: .topLeading)
                 .background(MacTheme.paper)
-                .overlay(MacTheme.accent.opacity(header ? 0.095 : 0.035))
+                .overlay(MacTheme.accent.opacity(header ? 0.095 : 0.035).allowsHitTesting(false))
                 .overlay(Rectangle().fill(Color.secondary.opacity(0.18)).frame(width: 1), alignment: .trailing)
                 .offset(x: max(0, -geometry.frame(in: .named("reportColumns")).minX))
-        }.allowsHitTesting(false))
+        })
     }
 }

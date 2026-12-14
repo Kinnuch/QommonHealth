@@ -83,6 +83,9 @@ struct ArchiveAttachment: Identifiable, Codable, Hashable, Sendable {
     var text: String
     var pageCount = 1
     var reportOverrides: [String: String]? = nil
+    var reportHeading: String? = nil
+    var reportStyles: [String: Data]? = nil
+    var textStyles: Data? = nil
 }
 
 struct HealthRecord: Identifiable, Codable, Hashable, Sendable {
@@ -93,6 +96,101 @@ struct HealthRecord: Identifiable, Codable, Hashable, Sendable {
     var notes = ""
     var attachments: [ArchiveAttachment] = []
     var reportOverrides: [String: String]? = nil
+    var reportHeading: String? = nil
+    var reportStyles: [String: Data]? = nil
+    var manualReportOrder: Bool? = nil
+    var notesStyles: Data? = nil
+
+    fileprivate var reportKeys: [ReportKey] {
+        if attachments.isEmpty { return [ReportKey(recordID: id, attachmentID: nil)] }
+        return attachments.map { ReportKey(recordID: id, attachmentID: $0.id) }
+    }
+
+    fileprivate mutating func applyReportOrder() {
+        attachments = ReportOrder.ordered(attachments, manual: manualReportOrder == true)
+    }
+}
+
+struct ReportKey: Hashable, Codable, Sendable {
+    let recordID: UUID
+    let attachmentID: UUID?
+}
+
+enum ReportOrder {
+    // Only treat dates in the body as report dates when explicitly labelled.
+    private static let pattern = #"(?<![0-9])((?:19|20|21)[0-9]{2})(?:\s*[-./_年]\s*([0-9]{1,2})\s*[-./_月]\s*([0-9]{1,2})日?|([0-9]{2})([0-9]{2}))(?![0-9])"#
+    private static let titleDate = try? NSRegularExpression(pattern: pattern)
+    private static let bodyDate = try? NSRegularExpression(
+        pattern: #"(?:报告|检查|就诊|检验|采样|送检|检测|出具|审核)(?:日期|时间)\s*[：:]?\s*"# + pattern
+    )
+
+    private static func parse(_ text: String?, labelled: Bool = false) -> Date? {
+        let pattern = labelled ? bodyDate : titleDate
+        guard let text, !text.isEmpty, let expression = pattern else { return nil }
+        let source = text as NSString
+        let calendar = Calendar(identifier: .gregorian)
+        for match in expression.matches(in: text, range: NSRange(location: 0, length: source.length)) {
+            let monthIndex = match.range(at: 2).location == NSNotFound ? 4 : 2
+            guard let year = Int(source.substring(with: match.range(at: 1))),
+                  let month = Int(source.substring(with: match.range(at: monthIndex))),
+                  let day = Int(source.substring(with: match.range(at: monthIndex + 1))) else { continue }
+            let parts = DateComponents(year: year, month: month, day: day)
+            if parts.isValidDate(in: calendar) { return calendar.date(from: parts) }
+        }
+        return nil
+    }
+
+    static func automaticDate(for item: ArchiveAttachment) -> Date? {
+        parse(item.text, labelled: true) ?? parse(item.reportHeading) ?? parse(item.originalName)
+    }
+
+    static func automaticDate(for record: HealthRecord) -> Date? {
+        parse(record.reportHeading) ?? parse(record.title)
+    }
+
+    static func date(for item: ArchiveAttachment) -> Date? {
+        if let value = item.reportOverrides?["date"] { return parse(value) }
+        return automaticDate(for: item)
+    }
+
+    static func date(for record: HealthRecord) -> Date? {
+        if let value = record.reportOverrides?["date"] { return parse(value) }
+        return automaticDate(for: record)
+    }
+
+    // Swift's stable sort preserves input order for equal and undated reports.
+    static func ordered(_ attachments: [ArchiveAttachment], manual: Bool) -> [ArchiveAttachment] {
+        guard !manual, attachments.count > 1 else { return attachments }
+        return attachments.map { ($0, date(for: $0) ?? Date.distantFuture) }
+            .sorted { $0.1 < $1.1 }.map { $0.0 }
+    }
+
+    fileprivate static func timeline(_ records: [HealthRecord]) -> [ReportKey] {
+        var dated: [(ReportKey, Date)] = []
+        for record in records {
+            if record.attachments.isEmpty {
+                dated.append((ReportKey(recordID: record.id, attachmentID: nil), date(for: record) ?? .distantFuture))
+            } else {
+                for item in record.attachments {
+                    dated.append((ReportKey(recordID: record.id, attachmentID: item.id), date(for: item) ?? .distantFuture))
+                }
+            }
+        }
+        return dated.sorted { $0.1 < $1.1 }.map { $0.0 }
+    }
+
+    // Replace just the affected records' slots, preserving interleaved columns from other visits.
+    fileprivate static func merging(_ keys: [ReportKey], into order: [ReportKey],
+                                     for ids: Set<UUID>) -> [ReportKey] {
+        var replacements = keys.makeIterator()
+        var result: [ReportKey] = []
+        for key in order {
+            if !ids.contains(key.recordID) { result.append(key) }
+            else if let replacement = replacements.next() { result.append(replacement) }
+        }
+        while let key = replacements.next() { result.append(key) }
+        return result
+    }
 }
 
 enum ArchivePaths {
@@ -160,6 +258,7 @@ private struct ArchiveSnapshot: Codable {
     var version = 1
     var profile: ArchiveProfile?
     var records: [HealthRecord] = []
+    var comparisonOrder: [ReportKey]? = nil
 
     // SwiftUI uses these identifiers to resolve a row and its editable attachments.
     func validate() throws {
@@ -179,6 +278,7 @@ final class ArchiveStore: ObservableObject {
     @Published private(set) var loadError: String?
 
     let directory: URL?
+    private var comparisonOrder: [ReportKey] = []
 
     init(directory: URL? = nil) {
         self.directory = directory
@@ -197,7 +297,14 @@ final class ArchiveStore: ObservableObject {
             }
             try snapshot.validate()
             profile = snapshot.profile
-            records = Self.ordered(snapshot.records)
+            var loaded = snapshot.records
+            for index in loaded.indices { loaded[index].applyReportOrder() }
+            let available = Set(loaded.flatMap(\.reportKeys))
+            var seen = Set<ReportKey>()
+            comparisonOrder = (snapshot.comparisonOrder ?? []).filter {
+                available.contains($0) && seen.insert($0).inserted
+            }
+            records = Self.ordered(loaded)
             loadError = nil
         } catch {
             loadError = (error as? ArchiveError)?.localizedDescription ?? ArchiveError.unreadableArchive.localizedDescription
@@ -220,9 +327,15 @@ final class ArchiveStore: ObservableObject {
         value.title = value.title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.title.isEmpty else { throw ArchiveError.missingTitle }
         let old = records.first { $0.id == value.id }
+        value.applyReportOrder()
         var updated = records.filter { $0.id != value.id }
         updated.insert(value, at: 0)
-        try commit(ArchiveSnapshot(profile: profile, records: Self.ordered(updated)))
+        var order = comparisonOrder
+        if order.contains(where: { $0.recordID == value.id }) {
+            let keys = value.manualReportOrder == true ? value.reportKeys : []
+            order = ReportOrder.merging(keys, into: order, for: [value.id])
+        }
+        try commit(ArchiveSnapshot(profile: profile, records: Self.ordered(updated)), order: order)
         removeUnusedOriginals(from: old?.attachments ?? [])
     }
 
@@ -244,20 +357,87 @@ final class ArchiveStore: ObservableObject {
                 }
             }
             updated[index].reportOverrides = edit.reportOverrides
+            updated[index].reportHeading = edit.reportHeading
+            updated[index].reportStyles = edit.reportStyles
             for row in updated[index].attachments.indices {
                 let id = updated[index].attachments[row].id
                 guard let change = reports.removeValue(forKey: id) else { throw ArchiveError.changedReport }
                 updated[index].attachments[row].reportOverrides = change.reportOverrides
+                updated[index].attachments[row].reportHeading = change.reportHeading
+                updated[index].attachments[row].reportStyles = change.reportStyles
             }
             guard reports.isEmpty else { throw ArchiveError.changedReport }
+            updated[index].applyReportOrder()
         }
         guard pending.isEmpty else { throw ArchiveError.changedReport }
         try commit(ArchiveSnapshot(profile: profile, records: updated))
     }
 
+    func reportOrder(for selected: [HealthRecord]) -> [ReportKey] {
+        let current = Dictionary(uniqueKeysWithValues: records.map { ($0.id, $0) })
+        let records = selected.map { current[$0.id] ?? $0 }
+        if records.count == 1, let record = records.first { return record.reportKeys }
+        var keys = ReportOrder.timeline(records)
+        let visible = Set(keys)
+        let saved = comparisonOrder.filter { visible.contains($0) }
+        if !saved.isEmpty {
+            let known = Set(saved)
+            var replacements = saved.makeIterator()
+            for index in keys.indices where known.contains(keys[index]) {
+                if let next = replacements.next() { keys[index] = next }
+            }
+        }
+        // A record may have been reordered on its own, before being compared to other visits.
+        for record in records where record.manualReportOrder == true {
+            keys = ReportOrder.merging(record.reportKeys, into: keys, for: [record.id])
+        }
+        return keys
+    }
+
+    func hasManualReportOrder(for selected: [HealthRecord]) -> Bool {
+        let ids = Set(selected.map(\.id))
+        return records.contains { ids.contains($0.id) && $0.manualReportOrder == true }
+    }
+
+    func saveReportOrder(_ keys: [ReportKey]) throws {
+        guard !keys.isEmpty else { return }
+        let groups = Dictionary(grouping: keys, by: \.recordID)
+        let ids = Set(groups.keys)
+        let current = records.filter { ids.contains($0.id) }
+        guard Set(keys).count == keys.count, Set(current.flatMap(\.reportKeys)) == Set(keys) else {
+            throw ArchiveError.changedReport
+        }
+        var updated = records
+        for index in updated.indices {
+            guard let group = groups[updated[index].id] else { continue }
+            let items = Dictionary(uniqueKeysWithValues: updated[index].attachments.map { ($0.id, $0) })
+            updated[index].attachments = group.compactMap { key in key.attachmentID.flatMap { items[$0] } }
+            updated[index].manualReportOrder = true
+        }
+        let order = ReportOrder.merging(keys, into: comparisonOrder, for: ids)
+        try commit(ArchiveSnapshot(profile: profile, records: updated), order: order)
+    }
+
+    func resetReportOrder(for selected: [HealthRecord]) throws {
+        guard !selected.isEmpty else { return }
+        let ids = Set(selected.map(\.id))
+        let current = records.filter { ids.contains($0.id) }
+        guard Set(selected.flatMap(\.reportKeys)) == Set(current.flatMap(\.reportKeys)) else {
+            throw ArchiveError.changedReport
+        }
+        var updated = records
+        for index in updated.indices where ids.contains(updated[index].id) {
+            updated[index].manualReportOrder = nil
+            updated[index].applyReportOrder()
+        }
+        let order = comparisonOrder.filter { !ids.contains($0.recordID) }
+        try commit(ArchiveSnapshot(profile: profile, records: updated), order: order)
+    }
+
     func deleteRecord(id: UUID) throws {
         guard let old = records.first(where: { $0.id == id }) else { return }
-        try commit(ArchiveSnapshot(profile: profile, records: records.filter { $0.id != id }))
+        try commit(ArchiveSnapshot(profile: profile, records: records.filter { $0.id != id }),
+                   order: comparisonOrder.filter { $0.recordID != id })
         removeUnusedOriginals(from: old.attachments)
     }
 
@@ -269,13 +449,17 @@ final class ArchiveStore: ObservableObject {
         try ArchivePaths.archiveDirectory(in: directory).appendingPathComponent("archive.json")
     }
 
-    private func commit(_ snapshot: ArchiveSnapshot) throws {
+    private func commit(_ snapshot: ArchiveSnapshot, order: [ReportKey]? = nil) throws {
         // Keep the existing file intact if a previous load failed.
         guard loadError == nil else { throw ArchiveError.unreadableArchive }
+        var snapshot = snapshot
+        let nextOrder = order ?? comparisonOrder
+        snapshot.comparisonOrder = nextOrder.isEmpty ? nil : nextOrder
         try snapshot.validate()
         let url = try snapshotURL()
         let data = try JSONEncoder().encode(snapshot)
         try data.write(to: url, options: ArchivePaths.writeOptions)
+        comparisonOrder = nextOrder
         profile = snapshot.profile
         records = snapshot.records
     }
