@@ -128,3 +128,55 @@ final class MacFlowTests: XCTestCase {
         add(attachment)
     }
 }
+
+#if UPGRADE_PROBE
+// Only run on ephemeral macOS CI hosts with a copy of a prior release.
+final class InstalledUpgradeTests: XCTestCase {
+    func testInstallFromSignedFeed() throws {
+        continueAfterFailure = false
+        let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications/QommonHealth.app")
+        func version() -> Int {
+            let plist = NSDictionary(contentsOf: url.appendingPathComponent("Contents/Info.plist"))
+            return Int(plist?["CFBundleVersion"] as? String ?? "") ?? 0
+        }
+        let previous = version()
+        XCTAssertGreaterThan(previous, 0)
+        let config = NSWorkspace.OpenConfiguration()
+        config.createsNewApplicationInstance = true
+        let started = expectation(description: "Installed process started")
+        var originalPID: pid_t = -1
+        NSWorkspace.shared.openApplication(at: url, configuration: config) { running, error in
+            if let error { XCTFail(error.localizedDescription) }
+            originalPID = running?.processIdentifier ?? -1
+            started.fulfill()
+        }
+        wait(for: [started], timeout: 20)
+        let app = XCUIApplication(bundleIdentifier: "io.github.kinnuch.QommonHealth")
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15))
+        let accept = app.buttons.matching(NSPredicate(format:
+            "label IN %@ OR title IN %@", ["Install Update", "安装更新", "安裝更新"], ["Install Update", "安装更新", "安裝更新"])).firstMatch
+        if !accept.waitForExistence(timeout: 12) {
+            app.menuBars.menuBarItems["QommonHealth"].click()
+            app.menuItems["检查更新…"].click()
+        }
+        if !accept.waitForExistence(timeout: 30) {
+            XCTFail("Missing install prompt: " + app.debugDescription)
+            return
+        }
+        accept.click()
+        let titles = ["Install and Relaunch", "Install & Relaunch", "安装并重新启动", "安装并重新打开", "安装并重启"]
+        let restart = app.buttons.matching(NSPredicate(format: "label IN %@ OR title IN %@", titles, titles)).firstMatch
+        if !restart.waitForExistence(timeout: 65) {
+            XCTFail("Missing restart prompt: " + app.debugDescription)
+            return
+        }
+        restart.click()
+        let done = XCTNSPredicateExpectation(predicate: NSPredicate { _,_ in
+            let instances = NSRunningApplication.runningApplications(withBundleIdentifier: "io.github.kinnuch.QommonHealth")
+            return version() > previous && instances.contains { $0.processIdentifier != originalPID && $0.isFinishedLaunching }
+        }, object: nil)
+        wait(for: [done], timeout: 60)
+        XCTAssertGreaterThan(version(), previous)
+    }
+}
+#endif

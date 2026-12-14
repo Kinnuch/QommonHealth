@@ -1,0 +1,59 @@
+name: Verify installed Mac upgrade
+on:
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: Successful Mac package run to upgrade from
+        required: true
+        default: '49124782797'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  installed-update:
+    runs-on: macos-15
+    timeout-minutes: 16
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source_run }}
+          name: QommonHealth-macOS
+          path: ${{ runner.temp }}/previous
+      - name: Install the original signed app in the runner's Applications folder
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/previous"
+          shasum -a 256 -c *.sha256
+          mkdir -p "$HOME/Applications" "$RUNNER_TEMP/previous-volume"
+          hdiutil attach -readonly -nobrowse -mountpoint "$RUNNER_TEMP/previous-volume" *.dmg
+          ditto "$RUNNER_TEMP/previous-volume/QommonHealth.app" "$HOME/Applications/QommonHealth.app"
+          hdiutil detach "$RUNNER_TEMP/previous-volume"
+          codesign --verify --deep --strict "$HOME/Applications/QommonHealth.app"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$HOME/Applications/QommonHealth.app/Contents/Info.plist"
+      - name: Check, download, install and relaunch
+        run: |
+          set -euo pipefail
+          bash scripts/prepare-sparkle.sh HealthArchive/Mac/Info.plist
+          xcodebuild -quiet -project QommonHealthMac.xcodeproj -scheme QommonHealthMac \
+            -destination 'platform=macOS,arch=arm64' -derivedDataPath "$RUNNER_TEMP/build" \
+            -resultBundlePath "$RUNNER_TEMP/Upgrade.xcresult" -parallel-testing-enabled NO \
+            -only-testing:QommonHealthMacUITests/InstalledUpgradeTests \
+            SWIFT_ACTIVE_COMPILATION_CONDITIONS="DEBUG UPGRADE_PROBE" \
+            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual test
+      - name: Inspect installed version and updater events
+        if: always()
+        run: |
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$HOME/Applications/QommonHealth.app/Contents/Info.plist"
+          /usr/bin/log show --last 5m --style compact --info --predicate 'process == "QommonHealth" OR process == "Autoupdate" OR process == "Updater" OR process == "Installer" OR process == "Downloader"' | grep -Ei 'Sparkle|error|updat|fail|signatur|invalid|denied|permission' | tail -n 90 || true
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Upgrade.xcresult" --output-path "$RUNNER_TEMP/screens"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: upgrade-diagnostics
+          path: ${{ runner.temp }}/screens
+          if-no-files-found: ignore
+          retention-days: 5
