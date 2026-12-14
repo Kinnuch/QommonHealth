@@ -1,12 +1,21 @@
 <?xml version='1.0' encoding='UTF-8'?>
-<rss version="2.0">
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
   <channel>
     <title>QommonHealth</title>
     <link>https://github.com/Kinnuch/QommonHealth/releases</link>
     <language>zh-cn</language>
+    <item>
+      <title>QommonHealth 1.2.0</title>
+      <pubDate>Mon, 14 Dec 2026 02:49:20 +0000</pubDate>
+      <description format="plain-text">报告采用分层排版，可在右侧直接编辑。切换至表格可按模板逐行对比多份报告。现在还可以粘贴或键入文本，图片和 PDF 单独导入。</description>
+      <sparkle:version>3</sparkle:version>
+      <sparkle:shortVersionString>1.2.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>12.0.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/Kinnuch/QommonHealth/releases/download/v1.2.0/QommonHealth-1.2.0-macOS-Monterey-universal.dmg" type="application/octet-stream" length="2265492" sparkle:edSignature="bZu+wLWbZoYf+pw3oxv5Yai818kFTQEaD3hsWoqDWys3J8IzZpYSThUdL7TTbyrSpKQ45LYlgI/pmb3uGBz7CA==" />
+    </item>
   </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: JXjgSbQVm5aDFQPIETye3hhDJTmL2x0fGnP/GyEm0IY44840QzBthWG6V/7JaamhX6Xzlzq/TfPkxRVL+FWtBw==
-length: 220
+edSignature: w76Jg99+4aVuEjX8f4rwCfotHNY8+emZ1un8iAGAW+d9p3JZCGHHIodxrd/EVpwrL+8ie2O1UWy5TFsrmZxOBw==
+length: 1123
 -->
