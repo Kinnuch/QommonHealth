@@ -460,7 +460,10 @@ struct MacRecordDetail: View {
                 }
             }
         }
-        .onChange(of: editingReport) { editingChanged($0) }
+        .onChange(of: editingReport) { active in
+            if !active { formatting.stopBrush() }
+            editingChanged(active)
+        }
         .onDisappear { if editingReport { editingChanged(false) } }
         .quickLookPreview($previewURL)
         .sheet(isPresented: $showsTemplate) { ReportTemplateEditor() }

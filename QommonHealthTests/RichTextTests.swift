@@ -88,5 +88,134 @@ final class RichTextTests: XCTestCase {
         XCTAssertTrue(font.fontDescriptor.symbolicTraits.contains(.bold))
         XCTAssertNil(ReportTextStyles.encode(storage))
     }
+
+    @MainActor
+    func testColorHSBRoundTripMatchesSRGB() async throws {
+        for preset in ReportFormatting.highlightPresets + ReportFormatting.inkPresets {
+            let hsb = ReportColorHSB(preset.color)
+            let original = try XCTUnwrap(ReportTextStyles.RGB(preset.color))
+            let roundTripped = try XCTUnwrap(ReportTextStyles.RGB(hsb.nsColor))
+            XCTAssertEqual(Int(original.red), Int(roundTripped.red), accuracy: 1)
+            XCTAssertEqual(Int(original.green), Int(roundTripped.green), accuracy: 1)
+            XCTAssertEqual(Int(original.blue), Int(roundTripped.blue), accuracy: 1)
+        }
+    }
+
+    @MainActor
+    func testConfirmColorThenDragSelectAppliesHighlightAndInkWithoutOverwritingChosenColor() async throws {
+        let text = "乳腺超声检查正常，建议半年复查"
+        let editor = ReportTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 120))
+        editor.isRichText = true
+        editor.textStorage?.setAttributedString(ReportTextStyles.attributed(text, styles: nil))
+        let storage = try XCTUnwrap(editor.textStorage)
+        let controls = ReportFormatting()
+
+        // Confirm highlight BEFORE focusing any editor.
+        let green = ReportFormatting.highlightPresets[1].color
+        controls.confirmHighlight(green)
+        XCTAssertEqual(controls.brush, .highlight)
+        XCTAssertEqual(ReportTextStyles.RGB(controls.highlight), ReportTextStyles.RGB(green))
+
+        // Drag-select first phrase; mid-drag focus must not clobber the chosen color.
+        let firstRange = (text as NSString).range(of: "超声检查")
+        editor.setSelectedRange(firstRange)
+        controls.focus(editor)
+        XCTAssertEqual(ReportTextStyles.RGB(controls.highlight), ReportTextStyles.RGB(green))
+        controls.handlePointerSelectionFinished(in: editor, at: .zero)
+        XCTAssertEqual(editor.selectedRange().length, 0)
+        XCTAssertNil(editor.typingAttributes[.backgroundColor])
+        XCTAssertEqual(
+            ReportTextStyles.RGB(storage.attribute(.backgroundColor, at: firstRange.location, effectiveRange: nil) as? NSColor),
+            ReportTextStyles.RGB(green)
+        )
+        XCTAssertNil(storage.attribute(.backgroundColor, at: 0, effectiveRange: nil))
+
+        // Brush stays active for consecutive drag-selections.
+        let secondRange = (text as NSString).range(of: "半年复查")
+        editor.setSelectedRange(secondRange)
+        controls.handlePointerSelectionFinished(in: editor, at: .zero)
+        XCTAssertEqual(
+            ReportTextStyles.RGB(storage.attribute(.backgroundColor, at: secondRange.location, effectiveRange: nil) as? NSColor),
+            ReportTextStyles.RGB(green)
+        )
+
+        // Confirm text color, then drag-select text to apply ink without removing existing highlight.
+        let blue = ReportFormatting.inkPresets[2].color
+        controls.confirmInk(blue)
+        XCTAssertEqual(controls.brush, .ink)
+        editor.setSelectedRange(firstRange)
+        controls.focus(editor)
+        XCTAssertEqual(ReportTextStyles.RGB(controls.ink), ReportTextStyles.RGB(blue))
+        controls.handlePointerSelectionFinished(in: editor, at: .zero)
+        XCTAssertEqual(editor.selectedRange().length, 0)
+        XCTAssertEqual(
+            ReportTextStyles.RGB(storage.attribute(.foregroundColor, at: firstRange.location, effectiveRange: nil) as? NSColor),
+            ReportTextStyles.RGB(blue)
+        )
+        XCTAssertEqual(
+            ReportTextStyles.RGB(storage.attribute(.backgroundColor, at: firstRange.location, effectiveRange: nil) as? NSColor),
+            ReportTextStyles.RGB(green)
+        )
+        XCTAssertTrue(controls.stopBrush())
+        XCTAssertNil(controls.brush)
+    }
+
+    @MainActor
+    func testQuickClearHighlightWorksForSelectionDragAndSingleClick() async throws {
+        let text = "左侧结节复查记录清晰"
+        let editor = ReportTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 120))
+        editor.isRichText = true
+        editor.textStorage?.setAttributedString(ReportTextStyles.attributed(text, styles: nil))
+        let storage = try XCTUnwrap(editor.textStorage)
+        let controls = ReportFormatting()
+        let yellow = ReportFormatting.defaultHighlight
+
+        // Highlight two phrases and bold part of the first one.
+        let first = (text as NSString).range(of: "左侧结节")
+        let second = (text as NSString).range(of: "复查记录")
+        storage.addAttribute(.backgroundColor, value: yellow, range: first)
+        storage.addAttribute(.font, value: NSFont.boldSystemFont(ofSize: 16), range: NSRange(location: 0, length: 2))
+        storage.addAttribute(.backgroundColor, value: yellow, range: second)
+
+        // 1) Quick clear on an existing selection removes only that highlight and preserves bold.
+        let partial = NSRange(location: 0, length: 2)
+        editor.setSelectedRange(partial)
+        controls.focus(editor)
+        controls.quickClearHighlight()
+        XCTAssertNil(storage.attribute(.backgroundColor, at: 0, effectiveRange: nil))
+        let preservedFont = try XCTUnwrap(storage.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
+        XCTAssertTrue(preservedFont.fontDescriptor.symbolicTraits.contains(.bold))
+        XCTAssertNotNil(storage.attribute(.backgroundColor, at: 2, effectiveRange: nil))
+
+        // 2) Quick clear with no selection activates clearHighlight brush mode.
+        editor.setSelectedRange(NSRange(location: 0, length: 0))
+        controls.focus(editor)
+        controls.quickClearHighlight()
+        XCTAssertEqual(controls.brush, .clearHighlight)
+
+        // Dragging over a subrange clears only that subrange.
+        let subSecond = NSRange(location: second.location, length: 2)
+        editor.setSelectedRange(subSecond)
+        controls.handlePointerSelectionFinished(in: editor, at: .zero)
+        XCTAssertNil(storage.attribute(.backgroundColor, at: second.location, effectiveRange: nil))
+        XCTAssertNotNil(storage.attribute(.backgroundColor, at: second.location + 2, effectiveRange: nil))
+
+        // Clicking a highlighted character clears its full contiguous highlighted run.
+        let layoutManager = try XCTUnwrap(editor.layoutManager)
+        let container = try XCTUnwrap(editor.textContainer)
+        layoutManager.ensureLayout(for: container)
+        let glyph = layoutManager.glyphRange(forCharacterRange: NSRange(location: 2, length: 1), actualCharacterRange: nil)
+        let rect = layoutManager.boundingRect(forGlyphRange: glyph, in: container)
+        let clickPoint = NSPoint(x: rect.midX + editor.textContainerOrigin.x,
+                                 y: rect.midY + editor.textContainerOrigin.y)
+        editor.setSelectedRange(NSRange(location: 2, length: 0))
+        controls.handlePointerSelectionFinished(in: editor, at: clickPoint)
+        XCTAssertNil(storage.attribute(.backgroundColor, at: 2, effectiveRange: nil))
+        XCTAssertNil(storage.attribute(.backgroundColor, at: 3, effectiveRange: nil))
+
+        // Clicking quickClearHighlight again with no selection exits brush mode.
+        controls.quickClearHighlight()
+        XCTAssertNil(controls.brush)
+    }
 }
 #endif
