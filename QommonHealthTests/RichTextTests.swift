@@ -130,7 +130,25 @@ final class RichTextTests: XCTestCase {
         )
         XCTAssertNil(storage.attribute(.backgroundColor, at: 0, effectiveRange: nil))
 
-        // Brush stays active for consecutive drag-selections.
+        // Brush stays active for consecutive drag-selections, and trims trailing newlines.
+        let lineWithNewline = "检查日期：2024-11-02\n检查内容：超声检查"
+        editor.textStorage?.setAttributedString(ReportTextStyles.attributed(lineWithNewline, styles: nil))
+        let firstLinePlusNewline = NSRange(location: 0, length: ("检查日期：2024-11-02\n" as NSString).length)
+        editor.setSelectedRange(firstLinePlusNewline)
+        controls.handlePointerSelectionFinished(in: editor, at: .zero)
+        let newlineIndex = firstLinePlusNewline.length - 1
+        XCTAssertEqual(
+            ReportTextStyles.RGB(storage.attribute(.backgroundColor, at: newlineIndex - 1, effectiveRange: nil) as? NSColor),
+            ReportTextStyles.RGB(green)
+        )
+        XCTAssertNil(storage.attribute(.backgroundColor, at: newlineIndex, effectiveRange: nil))
+        XCTAssertEqual(editor.selectedRange().location, newlineIndex)
+
+        // Restore original text and test ink brush on consecutive selection.
+        editor.textStorage?.setAttributedString(ReportTextStyles.attributed(text, styles: nil))
+        controls.confirmHighlight(green)
+        editor.setSelectedRange(firstRange)
+        controls.handlePointerSelectionFinished(in: editor, at: .zero)
         let secondRange = (text as NSString).range(of: "半年复查")
         editor.setSelectedRange(secondRange)
         controls.handlePointerSelectionFinished(in: editor, at: .zero)

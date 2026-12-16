@@ -361,8 +361,9 @@ final class ReportFormatting: ObservableObject {
                 focus(view)
                 return
             }
+            let target = Self.trimmedBrushRange(range, in: view.string as NSString)
             let color = ink
-            applyToRange(range, in: view, collapseSelection: true, resetInkTyping: true) {
+            applyToRange(target, in: view, collapseSelection: true, resetInkTyping: true) {
                 $0[.foregroundColor] = color
             }
         case .highlight:
@@ -370,8 +371,9 @@ final class ReportFormatting: ObservableObject {
                 focus(view)
                 return
             }
+            let target = Self.trimmedBrushRange(range, in: view.string as NSString)
             let color = highlight
-            applyToRange(range, in: view, collapseSelection: true, clearBackgroundTyping: true) {
+            applyToRange(target, in: view, collapseSelection: true, clearBackgroundTyping: true) {
                 $0[.backgroundColor] = color
             }
         case .clearHighlight:
@@ -407,6 +409,21 @@ final class ReportFormatting: ObservableObject {
         guard glyphRect.insetBy(dx: -2, dy: -2).contains(containerPoint) else { return nil }
         let charIndex = layoutManager.characterIndexForGlyph(at: glyphIndex)
         return contiguousHighlightRange(around: charIndex, in: storage)
+    }
+
+    static func trimmedBrushRange(_ range: NSRange, in text: NSString) -> NSRange {
+        guard range.location <= text.length, range.length > 0,
+              range.length <= text.length - range.location else { return range }
+        var length = range.length
+        while length > 1 {
+            let codeUnit = text.character(at: range.location + length - 1)
+            if codeUnit == 0x000A || codeUnit == 0x000D {
+                length -= 1
+            } else {
+                break
+            }
+        }
+        return NSRange(location: range.location, length: length)
     }
 
     static func contiguousHighlightRange(around index: Int, in storage: NSTextStorage) -> NSRange? {
@@ -469,6 +486,12 @@ final class ReportFormatting: ObservableObject {
         } else {
             view.setSelectedRange(range)
         }
+        if let layoutManager = view.layoutManager, let container = view.textContainer {
+            let full = NSRange(location: 0, length: storage.length)
+            layoutManager.invalidateDisplay(forCharacterRange: full)
+            layoutManager.ensureLayout(for: container)
+        }
+        view.needsDisplay = true
         focus(view)
     }
 
@@ -846,7 +869,10 @@ final class ReportTextView: NSTextView {
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         super.mouseDown(with: event)
-        onPointerSelectionFinished?(self, point)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.onPointerSelectionFinished?(self, point)
+        }
     }
 
     override func cancelOperation(_ sender: Any?) {
