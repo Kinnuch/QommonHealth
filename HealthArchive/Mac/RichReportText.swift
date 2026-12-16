@@ -503,6 +503,7 @@ private struct ColorWheelView: View {
         let markerX = radius + cos(angle) * saturation * radius
         let markerY = radius + sin(angle) * saturation * radius
         let selected = ReportColorHSB(hue: hue, saturation: saturation, brightness: brightness).nsColor
+        let shade = min(0.72, max(0.0, 1.0 - Double(brightness)))
 
         ZStack {
             Circle()
@@ -514,7 +515,7 @@ private struct ColorWheelView: View {
                 )
                 .overlay(
                     Circle()
-                        .fill(Color.black.opacity(min(0.72, max(0, 1 - brightness))))
+                        .fill(Color.black.opacity(shade))
                 )
                 .overlay(
                     Circle()
@@ -565,6 +566,7 @@ private struct ReportColorPopover: View {
             }
         }
 
+        @MainActor
         var presets: [(name: String, color: NSColor)] {
             switch self {
             case .ink: return ReportFormatting.inkPresets
